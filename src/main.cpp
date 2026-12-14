@@ -14,7 +14,7 @@
 #endif
 namespace {
 constexpr uint8_t UNIT=1;
-constexpr int RX=2, TX=1, SDA_PIN=5, SCL_PIN=6; // XIAO D1, D0, D4, D5; avoid boot-console UART0 pins
+constexpr int RTU_RX_PIN=2, RTU_TX_PIN=1, SDA_PIN=5, SCL_PIN=6; // XIAO D1, D0, D4, D5; avoid boot-console UART0 pins
 constexpr uint16_t PORT=13031;
 HardwareSerial rtu(1);
 WebServer web(8095);
@@ -203,7 +203,7 @@ void setup(){
  Serial.begin(115200);
  storageReady=prefs.begin("zsofar",false);if(!storageReady)soc.lock("nvs_unavailable");
  else if(prefs.isKey("pending")){if(prefs.getBytesLength("pending")==sizeof soc.j&&prefs.getBytes("pending",&soc.j,sizeof soc.j)==sizeof soc.j&&soc.j.valid(UNIT,Z_BATTERY_ID))soc.lock("pending_after_reboot");else soc.lock("corrupt_pending");}
- if(commissioned())rtu.begin(9600,SERIAL_8N1,RX,TX);else {pinMode(RX,INPUT);pinMode(TX,INPUT);}
+ if(commissioned())rtu.begin(9600,SERIAL_8N1,RTU_RX_PIN,RTU_TX_PIN);else {pinMode(RTU_RX_PIN,INPUT);pinMode(RTU_TX_PIN,INPUT);}
  if(Z_OLED){Wire.begin(SDA_PIN,SCL_PIN);Wire.setTimeOut(30);Wire.beginTransmission(Z_OLED_ADDR);
   if(Wire.endTransmission()==0){displayReady=oled.begin(SSD1306_SWITCHCAPVCC,Z_OLED_ADDR,false,false);if(displayReady)oled.ssd1306_command(SSD1306_SETCONTRAST),oled.ssd1306_command(Z_OLED_CONTRAST);}}
  setupHTTP();networkConfigured=netConfig();
