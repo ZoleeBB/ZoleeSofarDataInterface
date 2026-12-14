@@ -157,3 +157,13 @@ Az USB leírók gyári, egyedi sorozatszámot tartalmazhatnak; ezeket ne publik�
 - A v0.4.0-dev FW saját CH343P UART RX oldalán az első kézi próba előtt passzívan naplózza az érkező bájtokat. Az USB host speciális vezérlőkérései ezen nem láthatók. Két sikeres RTU olvasás kell a tartós adatkapcsolat engedélyezéséhez, és a kiadásban minden inverterírás tiltott.
 
 Források: [Wireshark USB capture](https://wiki.wireshark.org/capturesetup/usb), [USBPcap](https://desowin.org/usbpcap/tour.html), [USBTreeView](https://www.uwe-sieber.de/usbtreeview_e.html), [CH343 adatlap, 5.5](https://bitsavers.trailing-edge.com/components/wch/_dataSheets/CH343DS1.PDF#page=7).
+
+### Ha a Wireshark nem jeleníti meg az USBPcap interfészeket
+
+A gyári logger Windows 10 + Wireshark 5.0.0 + USBPcap 1.5.4.0 környezetében ez előfordult. Az USBPcapCMD.exe-t a Help → About Wireshark → Folders → Global Extcap path mappába másoltuk, de a GUI továbbra sem listázott interfészeket. A közvetlen CMD rögzítés viszont működött, Npcap nélkül is.
+
+1. Admin PowerShell: `& "C:\Program Files\Wireshark\extcap\USBPcapCMD.exe" --extcap-interfaces` és `sc.exe query USBPcap`. A driver RUNNING legyen.
+2. A `USBPcapCMD.exe` argumentum nélkül megmutatja a csatlakozó eszközök root hubját. Esetünkben USBPcap3 (a te gépeden eltérhet). Lépj ki q-val.
+3. Az eszközt húzd ki; admin CMD (nem PowerShell): `"C:\Program Files\Wireshark\extcap\USBPcapCMD.exe" -d \\.\USBPcap3 --capture-from-new-devices -o C:\tmp\sofar-usb\gyari-full.pcap`. A parancssor azonnal visszatérhet, a rögzítő közben fut; `tasklist /FI "IMAGENAME eq USBPcapCMD.exe"` ellenőrzéssel látod. Ne csatlakoztass más eszközt.
+4. Dugd vissza a loggert, várj 10 s, egy másik PowerShellben futtasd a fent letöltött `python .\usb_passive_rx.py COM4 --seconds 60` parancsot. A CMD ablakban Ctrl+C; ellenőrizd, hogy a folyamat leállt. A 24 bájtos PCAP csak üres fejléc, a sikeres teljes felvétel nálunk 3273 bájt / 68 csomag volt. Önmagában az előzetesen csatlakoztatott eszközre szűrt `--devices 5` próbánál nem lett adat, ezért ezt ne tekintsük megismételhetőnek.
+5. A teljes felvételt megosztás előtt szűrd/ellenőrizd, hogy csak a cél eszköz adatai szerepelnek. Az eredeti USB sorozatszámot és nyers felvételeket ne töltsd fel nyilvános repóba.
