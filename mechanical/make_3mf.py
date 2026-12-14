@@ -11,15 +11,15 @@ ET.register_namespace("",C);ET.register_namespace("p",P)
 Q=lambda n:f"{{{C}}}{n}"
 U=lambda: str(uuid.uuid4())
 IDENT="1 0 0 0 1 0 0 0 1 0 0 0"
+# x,y coordinates on one 256x256 plate; front/window are one multipart object.
 PARTS=[
- ("collar_tight","Hollandi 23.0 mm",1,70,128),
- ("collar","Hollandi 23.2 mm",1,128,128),
- ("collar_loose","Hollandi 23.4 mm",1,186,128),
- ("neck","USB nyak / tomites",2,128,128),
- ("back","Hatlap / PCB tartok",3,128,128),
- ("front","Elolap / OLED tartok",4,128,128),
- ("lens","Atlatszo ablak 0.8 mm",5,128,128)]
-NAMES=["Hollandi proba 3 meret","USB nyak","Hatlap","Elolap + OLED","Atlatszo ablak"]
+ ([("collar_tight","Hollandi 23.0 mm",1)],43,40),
+ ([("collar","Hollandi 23.2 mm",1)],90,40),
+ ([("collar_loose","Hollandi 23.4 mm",1)],137,40),
+ ([("neck","USB nyak / tomites",1)],182,40),
+ ([("back","Hatlap / PCB tartok",1)],65,130),
+ ([("front","Elolap / OLED tartok",1),("lens","Atlatszo ablak 0.8 mm",2)],135,130)]
+NAMES=["P1S – egytalcas ketanyagu prototipus"]
 def xml(root): return ET.tostring(root, encoding="utf-8",xml_declaration=True)
 def model():
  r=ET.Element(Q("model"),{"unit":"millimeter","requiredextensions":"p"})
@@ -61,7 +61,7 @@ def mesh(stl):
  return verts,faces,lo,hi
 def transform(x,y,z):return f"1 0 0 0 1 0 0 0 1 {x:.6f} {y:.6f} {z:.6f}"
 def build():
- target=ROOT/"ZoleeSofarDataInterface_prototype.3mf"
+ target=ROOT/"ZoleeSofarDataInterface_one_plate.3mf"
  main=model();ET.SubElement(main,Q("metadata"),{"name":"Title"}).text="Zolee Sofar Data Interface - fit prototype"
  resources=ET.SubElement(main,Q("resources"));build=ET.SubElement(main,Q("build"),{f"{{{P}}}UUID":U()})
  settings=ET.Element("config");plates=[ET.SubElement(settings,"plate") for _ in NAMES]
@@ -69,30 +69,34 @@ def build():
   meta(p,"plater_id",i);meta(p,"plater_name",NAMES[i-1]);meta(p,"locked","false");meta(p,"filament_map_mode","Auto For Flush")
  rels=ET.Element("Relationships",{"xmlns":"http://schemas.openxmlformats.org/package/2006/relationships"})
  with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
-  for i,(name,label,plate,x,y) in enumerate(PARTS,1):
-   stl=ROOT/"meshes"/(name+".stl")
-   if not stl.exists():subprocess.run(["openscad","-o",str(stl),"-D",f'part="{name}"',str(ROOT/"enclosure.scad")],check=True)
-   verts,faces,lo,hi=mesh(stl)
-   # center each geometry and place on bed with virtual plate stride 307.2
-   ox=(plate-1)%3*307.2;oy=-(plate-1)//3*0 # explicit row below
-   oy=-((plate-1)//3)*307.2
-   x0=x+ox-(lo[0]+hi[0])/2;y0=y+oy-(lo[1]+hi[1])/2
-   assert 0<x-(hi[0]-lo[0])/2 and x+(hi[0]-lo[0])/2<256 and 0<y-(hi[1]-lo[1])/2 and y+(hi[1]-lo[1])/2<256
-   inner=2*i-1;outer=2*i;path=f"/3D/Objects/object_{i}.model"
-   child=model();rs=ET.SubElement(child,Q("resources"));obj=ET.SubElement(rs,Q("object"),{"id":str(inner),"type":"model",f"{{{P}}}UUID":U()})
-   m=ET.SubElement(obj,Q("mesh"));vs=ET.SubElement(m,Q("vertices"));ts=ET.SubElement(m,Q("triangles"))
-   for a,b,c in verts:ET.SubElement(vs,Q("vertex"),dict(x=str(a),y=str(b),z=str(c)))
-   for a,b,c in faces:ET.SubElement(ts,Q("triangle"),dict(v1=str(a),v2=str(b),v3=str(c)))
-   ET.SubElement(child,Q("build"));z.writestr(path[1:],xml(child))
-   obj=ET.SubElement(resources,Q("object"),{"id":str(outer),"type":"model",f"{{{P}}}UUID":U()});components=ET.SubElement(obj,Q("components"))
-   ET.SubElement(components,Q("component"),{f"{{{P}}}path":path,"objectid":str(inner),f"{{{P}}}UUID":U(),"transform":IDENT})
+  occupied=[]
+  for i,(members,x,y) in enumerate(PARTS,1):
+   outer=100+i;obj=ET.SubElement(resources,Q("object"),{"id":str(outer),"type":"model",f"{{{P}}}UUID":U()});components=ET.SubElement(obj,Q("components"))
+   o=ET.Element("object",{"id":str(outer)});settings.insert(i-1,o);meta(o,"name",members[0][1]);meta(o,"extruder",1)
+   allverts=[];total=0
+   for j,(name,label,material) in enumerate(members,1):
+    stl=ROOT/"meshes"/(name+".stl")
+    if not stl.exists() or stl.stat().st_mtime<(ROOT/"enclosure.scad").stat().st_mtime:subprocess.run(["openscad","-o",str(stl),"-D",f'part="{name}"',str(ROOT/"enclosure.scad")],check=True)
+    verts,faces,lo,hi=mesh(stl);allverts+=verts;total+=len(faces)
+    inner=i*10+j;path=f"/3D/Objects/object_{inner}.model";child=model();rs=ET.SubElement(child,Q("resources"));ob=ET.SubElement(rs,Q("object"),{"id":str(inner),"type":"model",f"{{{P}}}UUID":U()})
+    m=ET.SubElement(ob,Q("mesh"));vs=ET.SubElement(m,Q("vertices"));ts=ET.SubElement(m,Q("triangles"))
+    for a,b,c in verts:ET.SubElement(vs,Q("vertex"),dict(x=str(a),y=str(b),z=str(c)))
+    for a,b,c in faces:ET.SubElement(ts,Q("triangle"),dict(v1=str(a),v2=str(b),v3=str(c)))
+    ET.SubElement(child,Q("build"));z.writestr(path[1:],xml(child))
+    ET.SubElement(components,Q("component"),{f"{{{P}}}path":path,"objectid":str(inner),f"{{{P}}}UUID":U(),"transform":IDENT})
+    ET.SubElement(rels,"Relationship",{"Target":path,"Id":f"rel-{inner}","Type":"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"})
+    p=ET.SubElement(o,"part",{"id":str(inner),"subtype":"normal_part","uuid":U()});meta(p,"name",label);meta(p,"extruder",material);meta(p,"matrix","1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1");ET.SubElement(p,"mesh_stat",{"face_count":str(len(faces)),"edges_fixed":"0","degenerate_facets":"0","facets_removed":"0","facets_reversed":"0","backwards_edges":"0"})
+   ET.SubElement(o,"metadata",{"face_count":str(total)})
+   lo=[min(p[k] for p in allverts) for k in range(3)];hi=[max(p[k] for p in allverts) for k in range(3)]
+   x0=x-(lo[0]+hi[0])/2;y0=y-(lo[1]+hi[1])/2
+   bounds=(lo[0]+x0,lo[1]+y0,hi[0]+x0,hi[1]+y0)
+   assert min(bounds[:2])>0 and max(bounds[2:])<256
+   for a,b,c,d in occupied:assert bounds[2]+3<a or c+3<bounds[0] or bounds[3]+3<b or d+3<bounds[1]
+   occupied.append(bounds)
    ET.SubElement(build,Q("item"),{"objectid":str(outer),f"{{{P}}}UUID":U(),"transform":transform(x0,y0,-lo[2]),"printable":"1"})
-   ET.SubElement(rels,"Relationship",{"Target":path,"Id":f"rel-{i}","Type":"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"})
-   o=ET.Element("object",{"id":str(outer)});settings.insert(i-1,o);meta(o,"name",label);meta(o,"extruder",2 if name=="lens" else 1);ET.SubElement(o,"metadata",{"face_count":str(len(faces))})
-   p=ET.SubElement(o,"part",{"id":str(inner),"subtype":"normal_part","uuid":U()});meta(p,"name",label);meta(p,"matrix","1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1");ET.SubElement(p,"mesh_stat",{"face_count":str(len(faces)),"edges_fixed":"0","degenerate_facets":"0","facets_removed":"0","facets_reversed":"0","backwards_edges":"0"})
-   inst=ET.SubElement(plates[plate-1],"model_instance");meta(inst,"object_id",outer);meta(inst,"instance_id",0);meta(inst,"identify_id",100+i)
+   inst=ET.SubElement(plates[0],"model_instance");meta(inst,"object_id",outer);meta(inst,"instance_id",0);meta(inst,"identify_id",100+i)
   z.writestr("3D/3dmodel.model",xml(main));z.writestr("3D/_rels/3dmodel.model.rels",xml(rels));z.writestr("Metadata/model_settings.config",xml(settings))
-  profile={"printer_model":"Bambu Lab P1S","printer_settings_id":"Bambu Lab P1S 0.4 nozzle","print_settings_id":"0.16mm Optimal @BBL X1C","filament_settings_id":["Generic PLA","Generic PETG"],"filament_type":["PLA","PETG"],"filament_colour":["#31363B","#F2F7FC"],"printable_area":["0x0","256x0","256x256","0x256"],"printable_height":"250","nozzle_diameter":["0.4"],"layer_height":"0.16","wall_loops":"5","sparse_infill_density":"25%","enable_support":"0"}
+  profile={"printer_model":"Bambu Lab P1S","printer_settings_id":"Bambu Lab P1S 0.4 nozzle","print_settings_id":"0.16mm Optimal @BBL X1C","filament_settings_id":["Generic PETG","Generic PETG"],"filament_type":["PETG","PETG"],"filament_colour":["#31363B","#F2F7FC"],"printable_area":["0x0","256x0","256x256","0x256"],"printable_height":"250","nozzle_diameter":["0.4"],"layer_height":"0.16","wall_loops":"5","sparse_infill_density":"25%","enable_support":"0"}
   z.writestr("Metadata/project_settings.config",json.dumps(profile,indent=2))
   z.writestr("[Content_Types].xml",'<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="application/octet-stream"/></Types>')
   z.writestr("_rels/.rels",'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
@@ -100,8 +104,8 @@ def build():
   assert z.testzip() is None
   for n in z.namelist():
    if n.endswith((".model",".rels",".xml")):ET.fromstring(z.read(n))
-  p=ET.fromstring(z.read("Metadata/model_settings.config"));assert len(p.findall("plate"))==5
- print(target,target.stat().st_size,"bytes, 7 models / 5 plates")
+  p=ET.fromstring(z.read("Metadata/model_settings.config"));assert len(p.findall("plate"))==1
+ print(target,target.stat().st_size,"bytes, 7 meshes / 6 objects / 1 plate")
 if __name__=="__main__":
  (ROOT/"meshes").mkdir(exist_ok=True)
  build()

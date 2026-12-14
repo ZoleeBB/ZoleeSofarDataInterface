@@ -22,3 +22,6 @@ Próba: 0,16 mm réteg, 5 fal, 25% gyroid, a hollandin 100% vagy 5+ fal. A füle
 
 ## Újragenerálás
 OpenSCAD és Python 3; `python mechanical/make_3mf.py`. A `mechanical/meshes` átmeneti mappa törölhető, a generátor szükség esetén újrarenderel. Minden darabot zárt, összefüggő, orientált mesh és pozitív térfogat alapján validál.
+
+## v0.2 – közös tálca, beépített védőablak
+Az új `ZoleeSofarDataInterface_one_plate.3mf` egyetlen tálca, 6 objektum / 7 résztest. Egy objektumba csoportosított előlap és 0,8 mm-es ablak, egymásba illeszkedő közös határfelületekkel. Az előlap nyílásának pereme a helyben nyomtatott ablakot mechanikusan körülveszi. Filament 1: minden fekete/opaque test; filament 2: clear, **azonos anyagcsalád** (pl. PETG+PETG). PLA/PETG nem ajánlott szerkezeti kötéshez. A generált csomagban mindkettő PETG; a Bambu Studio-ban állítsd be a tényleges filamentprofilt, ellenőrizd az extruder hozzárendelést, legyen prime tower, rétegenkénti (nem objektumonkénti) nyomtatás. A két anyag közti kötés, FDM ablak átlátszósága és tömítettsége még próba. Rétegek közti szivárgás ellen külön tömítési próba. A korábbi öttálcás csomag a külön lencsés alternatíva; a fenti régi szerelési útmutató arra vonatkozik. 

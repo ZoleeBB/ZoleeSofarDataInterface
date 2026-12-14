@@ -67,7 +67,7 @@ module front(){
  difference(){
  union(){shell();bosses(true);clips(oled_w,oled_l,oled_y,5.1,1.2);}
  // clear panel is inset into outer face; window larger than visible OLED area.
- translate([0,oled_y,-eps])rr3(29.5,21.5,1.4,0.95+eps);
+ translate([0,oled_y,-eps])rr3(29.5,21.5,1.4,0.8+eps);
  translate([0,oled_y,-eps])rr3(24.4,16.4,0.9,floor+2*eps);
  for(x=[-13.2,13.2],y=[-33,32]){
   translate([x,y,-eps])cylinder(d=2.9,h=H+2*eps);
@@ -107,7 +107,7 @@ module neck(){
 
  }
 }
-module lens(){rr3(29.15,21.15,1.3,0.8);}
+module lens(){translate([0,oled_y,0])rr3(29.5,21.5,1.4,0.8);}
 if(part=="back")back();
 else if(part=="front")front();
 else if(part=="collar")collar();

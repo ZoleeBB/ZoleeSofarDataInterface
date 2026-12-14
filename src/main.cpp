@@ -3,6 +3,10 @@
 #include <WebServer.h>
 #include <Preferences.h>
 #include <Wire.h>
+#include <DNSServer.h>
+#include <time.h>
+#include "settings.h"
+#include "ota.h"
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include "protocol.h"
@@ -19,7 +23,15 @@ constexpr uint16_t PORT=13031;
 HardwareSerial rtu(1);
 WebServer web(8095);
 WiFiServer tcp(PORT);
-Preferences prefs;
+Preferences prefs,settingsStore;
+Settings cfg{},candidate{};
+bool configured=false,configReady=false,provisioning=false,trying=false,configFault=false;
+WebServer portal(80);DNSServer dns;
+uint32_t tryStart=0,rebootAt=0;
+String setupToken,setupMessage,otaResult="Nincs frissites";
+ImageWriter uploaded;bool uploadOK=false,uploadAuthorized=false;String uploadSHA;uint32_t uploadAt=0;
+bool updateRequested=false,ntpStarted=false;
+uint32_t lastAutoDay=0;
 z::Soc soc;
 Adafruit_SSD1306 oled(128,64,&Wire,-1);
 bool displayReady=false, online=false, services=false, storageReady=false;
@@ -29,16 +41,21 @@ z::Block cached{};
 bool cacheValid=false;
 IPAddress configuredIP,mask,allowed,allowed2,allowed3;
 uint32_t successful=0, failed=0;
-const char* VERSION="0.1.0-dev";
-bool commissioned(){return Z_UART_CONFIRMED!=0;}
-bool writeEnabled(){return commissioned() && Z_SOC_WRITES && storageReady && !soc.locked();}
+const char* VERSION=FW_VERSION;
+bool maintenance();
+bool commissioned(){return configured&&cfg.uart!=0;}
+bool writeEnabled(){return commissioned() && cfg.writes && storageReady && !soc.locked() && !maintenance();}
 bool lan(IPAddress ip){
+ if(!online||!privateIP(ip)||ip==configuredIP)return false;
  for(int i=0;i<4;i++)if((ip[i]&mask[i])!=(configuredIP[i]&mask[i]))return false;
  return true;
 }
+bool maintenance(){return rebootAt||uploaded.busy()||updateRequested;}
+bool safeOTA(){return storageReady&&!soc.busy()&&!soc.locked()&&!prefs.isKey("pending")&&!maintenance();}
+
 bool auth(){
- if(!lan(web.client().remoteIP())||strlen(Z_API_TOKEN)<32){web.send(403,"text/plain","Forbidden");return false;}
- String s=web.header("Authorization"),wanted=String("Bearer ")+Z_API_TOKEN;
+ if(!lan(web.client().remoteIP())||strlen(cfg.token)<32){web.send(403,"text/plain","Forbidden");return false;}
+ String s=web.header("Authorization"),wanted=String("Bearer ")+cfg.token;
  if(s.length()!=wanted.length()){web.send(401,"text/plain","Unauthorized");return false;}
  unsigned diff=0;for(size_t i=0;i<s.length();i++)diff|=s[i]^wanted[i];
  if(diff){web.send(401,"text/plain","Unauthorized");return false;}return true;
@@ -83,7 +100,7 @@ public:
  }
  bool read(z::Block& b){bool ok=readRegs(3,z::START,z::N,b.data())==0;cacheValid=ok;if(ok){cached=b;cacheAt=millis();}return ok;}
  int write(const z::Block& b){
-  if(!commissioned()||!Z_SOC_WRITES||!storageReady)return -1;
+  if(!commissioned()||!cfg.writes||!storageReady)return -1;
   cacheValid=false;uint8_t q[64],r[256];bool sent,invalid;
   size_t n=exchange(q,z::writeFrame(q,UNIT,b),r,15000,sent,invalid);
   if(!sent||invalid)return -1;
@@ -120,13 +137,13 @@ String state(){
  if(cacheValid&&millis()-cacheAt<15000&&z::validBlock(cached,Z_BATTERY_ID)){s+=",\"soc\":";s+=String(100-cached[z::DI]);s+=",\"dod\":";s+=String(cached[z::DI]);s+=",\"eod\":";s+=String(cached[z::EI]);}else s+=",\"soc\":null,\"dod\":null";
  s+=",\"fresh\":";s+=(cacheValid&&uint32_t(millis()-cacheAt)<15000)?"true":"false";s+="}";return s;
 }
-const char PAGE[] PROGMEM=R"HTML(<!doctype html><html lang="hu"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Zolee Sofar Data Interface</title><style>body{background:#10222c;color:#edf5f5;font:16px system-ui;max-width:680px;margin:40px auto;padding:18px}h1{font-size:26px}section{background:#203743;padding:20px;border-radius:12px;margin:18px 0}input,button{box-sizing:border-box;padding:10px;border:1px solid #678;border-radius:6px;margin:4px}input{max-width:100%}button{background:#a6e2ca;color:#082723;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#c3d8d8}</style><h1>Zolee Sofar Data Interface</h1><p>Helyi inverter-átjáró · 13031/TCP</p><section><label>Helyi API-token <input type="password" id="token" autocomplete="off"></label><p><button onclick="call('/api/status')">Állapot</button><button onclick="call('/api/inspect')">Regiszterek</button><button onclick="call('/api/logs')">Napló</button></p><pre id="result">Várakozás</pre></section><section><h2>Minimum SOC</h2><input id="soc" type="number" min="10" max="99" placeholder="%"><button onclick="if(confirm('Minimum SOC módosítása?'))call('/api/soc?value='+encodeURIComponent(document.getElementById('soc').value),'POST')">Küldés</button><p><small>202: a kérés sorba került, az eredményt az Állapot gombbal olvasd. Ne ismételd timeout miatt.</small></p><button onclick="if(confirm('Az inverter kijelzőjén fizikailag ellenőriztem az eredményt.'))call('/api/review/reconcile?confirmed=true','POST')">Zárolás felülvizsgálata</button></section><script>async function call(path,method='GET'){let o=document.getElementById('result');try{let r=await fetch(path,{method,headers:{Authorization:'Bearer '+document.getElementById('token').value},cache:'no-store'});o.textContent=r.status+' '+await r.text()}catch(e){o.textContent='Kapcsolati hiba. Ellenőrizd az állapotot, ne ismételd az írást.'}}</script></html>)HTML";
+#include "ui.h"
 void setupHTTP(){
  const char* headers[]={"Authorization"};web.collectHeaders(headers,1);
  web.on("/",HTTP_GET,[]{if(!lan(web.client().remoteIP())){web.send(403);return;}web.send_P(200,"text/html",PAGE);});
- web.on("/healthz",HTTP_GET,[]{if(!lan(web.client().remoteIP())){web.send(403);return;}json(200,"{\"version\":\"0.1.0-dev\"}");});
+ web.on("/healthz",HTTP_GET,[]{if(!lan(web.client().remoteIP())){web.send(403);return;}json(200,String("{\"version\":\"")+VERSION+"\"}");});
  web.on("/api/status",HTTP_GET,[]{if(!auth())return;json(200,state());});
- web.on("/api/inspect",HTTP_GET,[]{if(!auth())return;if(soc.busy()){json(409,"{\"error\":\"busy\"}");return;}
+ web.on("/api/inspect",HTTP_GET,[]{if(!auth())return;if(soc.busy()||maintenance()){json(409,"{\"error\":\"busy\"}");return;}
   z::Block b;if(!bus.read(b)){json(503,"{\"error\":\"inverter unavailable\"}");return;}
   lastPoll=millis();json(200,String("{\"start\":4164,\"registers\":")+blockJson(b)+"}");});
  web.on("/api/logs",HTTP_GET,[]{if(!auth())return;String s="{\"state\":"+state();
@@ -137,10 +154,40 @@ void setupHTTP(){
   if(!z::socText(val.c_str(),v)){json(400,"{\"error\":\"integer 10..99 required\"}");return;}
   if(!writeEnabled()||!soc.enqueue(v,millis())){json(409,state());return;}json(202,state());});
  web.on("/api/review/reconcile",HTTP_POST,[]{if(!auth())return;
-  if(web.arg("confirmed")!="true"||!storageReady||!commissioned()||!soc.j.valid(UNIT,Z_BATTERY_ID)||!soc.reconcile(millis())){json(409,state());return;}json(202,state());});
- web.on("/api/clock",HTTP_GET,[]{if(!auth())return;if(soc.busy()){json(409,"{\"error\":\"busy\"}");return;}
+  if(maintenance()||web.arg("confirmed")!="true"||!storageReady||!commissioned()||!soc.j.valid(UNIT,Z_BATTERY_ID)||!soc.reconcile(millis())){json(409,state());return;}json(202,state());});
+ web.on("/api/clock",HTTP_GET,[]{if(!auth())return;if(soc.busy()||maintenance()){json(409,"{\"error\":\"busy\"}");return;}
   uint16_t v[6];if(bus.readRegs(3,0x042C,6,v)!=0){json(503,"{\"error\":\"inverter unavailable\"}");return;}
   char b[96];snprintf(b,sizeof b,"{\"rtc_raw\":[%u,%u,%u,%u,%u,%u]}",unsigned(v[0]),unsigned(v[1]),unsigned(v[2]),unsigned(v[3]),unsigned(v[4]),unsigned(v[5]));json(200,b);});
+ web.on("/api/settings",HTTP_GET,[]{if(!auth())return;
+ String s="{\"ip\":\""+String(cfg.ip)+"\",\"client1\":\""+cfg.clients[0]+"\",\"client2\":\""+cfg.clients[1]+"\",\"client3\":\""+cfg.clients[2]+"\",\"host\":\""+cfg.updateHost+"\",\"port\":"+String(cfg.updatePort)+",\"ntp\":\""+cfg.ntp+"\",\"auto\":"+String(cfg.autoUpdate)+",\"uart\":"+String(cfg.uart)+",\"writes\":"+String(cfg.writes)+",\"brightness\":"+String(cfg.contrast)+",\"key_set\":"+String(*cfg.updateKey?"true":"false")+"}";
+ json(200,s);});
+ web.on("/api/settings",HTTP_POST,[]{if(!auth())return;if(!safeOTA()){json(409,"{\"error\":\"busy or locked\"}");return;}
+  Settings c=cfg;uint32_t port,contrast;
+  if(!copyField(c.ip,web.arg("ip"))||!copyField(c.clients[0],web.arg("client1"))||!copyField(c.clients[1],web.arg("client2"))||!copyField(c.clients[2],web.arg("client3"))||!copyField(c.updateHost,web.arg("host"))||!copyField(c.ntp,web.arg("ntp"))||!number(web.arg("port"),port)||port<1||port>65535||!number(web.arg("brightness"),contrast)||contrast>255||(*web.arg("key").c_str()&&!copyField(c.updateKey,web.arg("key")))){json(400,"{\"error\":\"invalid settings\"}");return;}
+  c.updatePort=port;c.contrast=contrast;c.autoUpdate=web.arg("auto")=="1";c.uart=web.arg("uart")=="1";c.writes=web.arg("writes")=="1";
+  if((c.uart&&!cfg.uart&&web.arg("hardware")!="YES")||(c.writes&&!cfg.writes&&web.arg("profile")!="YES")){json(400,"{\"error\":\"commissioning confirmation required\"}");return;}
+  IPAddress ip;for(const char* x:{c.updateHost,c.ntp,c.clients[0],c.clients[1],c.clients[2]})if(*x&&(!localIP(x,ip)||!lan(ip))){json(400,"{\"error\":\"local subnet only\"}");return;}
+  if(!saveSettings(settingsStore,c)){json(400,"{\"error\":\"settings invalid or save failed\"}");return;}
+  json(200,"{\"result\":\"saved; rebooting\"}");rebootAt=millis()+1500;
+ });
+ web.on("/api/ota/status",HTTP_GET,[]{if(!auth())return;web.send(200,"text/plain",otaResult);});
+ web.on("/api/ota/check",HTTP_POST,[]{if(!auth())return;if(!safeOTA()||!*cfg.updateHost||!*cfg.updateKey){web.send(409,"text/plain","Busy, locked or update source not configured");return;}updateRequested=true;otaResult="Ellenorzes sorban";web.send(202,"text/plain",otaResult);});
+ web.on("/api/ota/upload",HTTP_POST,[]{
+  if(!auth()){uploaded.abort();return;}
+  if(!uploadAuthorized||!uploadOK||!uploaded.finish(uploadSHA)){uploaded.abort();web.send(400,"text/plain","OTA rejected: size, hash, busy or invalid image");uploadOK=uploadAuthorized=false;return;}
+  uploadOK=uploadAuthorized=false;otaResult="Fajl telepitve";web.send(200,"text/plain","OK; restarting");rebootAt=millis()+1500;
+ },[]{
+  HTTPUpload& u=web.upload();
+  if(u.status==UPLOAD_FILE_START){
+   uploaded.abort();uploadAuthorized=false;uploadOK=false;
+   uint32_t size;String header=web.header("Authorization");
+   uploadSHA=web.arg("sha256");
+   if(lan(web.client().remoteIP())&&sameSecret(header,String("Bearer ")+cfg.token)&&safeOTA()&&hexString(uploadSHA.c_str(),64)&&number(web.arg("size"),size)&&u.filename.endsWith(".bin")){
+    uploadAuthorized=true;uploadAt=millis();uploadOK=uploaded.begin(size);}
+  }else if(u.status==UPLOAD_FILE_WRITE){uploadAt=millis();if(uploadOK)uploadOK=uploaded.write(u.buf,u.currentSize);}
+  else if(u.status==UPLOAD_FILE_ABORTED){uploaded.abort();uploadAuthorized=uploadOK=false;}
+ });
+ web.on("/api/wifi/reset",HTTP_POST,[]{if(!auth())return;if(!safeOTA()||web.arg("confirm")!="YES"){web.send(409);return;}if(!settingsStore.remove("config")){web.send(500);return;}web.send(200,"text/plain","Setup AP after reboot");rebootAt=millis()+1500;});
  web.onNotFound([]{web.send(404,"text/plain","Not found");});
 }
 struct Client {WiFiClient conn;uint8_t b[260];size_t n=0;uint32_t start=0,last=0;};
@@ -150,7 +197,7 @@ void serve(Client& c,size_t n){
  z::Request r{};uint8_t out[260];uint16_t values[125];
  auto err=z::parse(c.b,n,r,UNIT);
  if(err==z::Error::OK){
-  if(soc.busy())err=z::Error::Busy;
+  if(soc.busy()||maintenance())err=z::Error::Busy;
   else err=static_cast<z::Error>(bus.readRegs(r.fc,r.start,r.count,values));
  }
  z::put(out,r.tid);z::put(out+2,0);out[6]=r.unit;
@@ -161,7 +208,7 @@ void serve(Client& c,size_t n){
 }
 void pollTCP(){
  WiFiClient in=tcp.available();
- if(in){bool accepted=false;if((in.remoteIP()==allowed||in.remoteIP()==allowed2||in.remoteIP()==allowed3)&&lan(in.remoteIP()))for(auto &c:clients)if(!c.conn||!c.conn.connected()){reset(c);c.conn=in;c.conn.setNoDelay(true);c.last=millis();accepted=true;break;}if(!accepted)in.stop();}
+ if(in){bool accepted=false;if(!maintenance()&&(in.remoteIP()==allowed||in.remoteIP()==allowed2||in.remoteIP()==allowed3)&&lan(in.remoteIP()))for(auto &c:clients)if(!c.conn||!c.conn.connected()){reset(c);c.conn=in;c.conn.setNoDelay(true);c.last=millis();accepted=true;break;}if(!accepted)in.stop();}
  for(auto &c:clients){
   if(!c.conn||!c.conn.connected()){reset(c);continue;}
   uint32_t now=millis();
@@ -179,44 +226,89 @@ void display(){
  if(!displayReady)return;
  oled.clearDisplay();oled.setTextSize(1);oled.setTextColor(SSD1306_WHITE);oled.setCursor(0,0);
  oled.println("ZOLEE SOFAR");
- oled.println(online?WiFi.localIP().toString():String("WiFi offline"));
- oled.print("RTU: ");oled.println(!commissioned()?"DISABLED":hasBusOK&&millis()-lastBusOK<15000?"OK":"NO DATA");
+ if(provisioning){oled.println("WiFi SETUP");oled.println(WiFi.softAPSSID());oled.println("192.168.4.1");oled.println(trying?"Connecting...":"Open setup");}
+ else if(configFault){oled.println("CONFIG ERROR");oled.println("USB service");}
+ else if((millis()/5000)%3==0){oled.println("WiFi");oled.println(cfg.ssid);oled.println(online?WiFi.localIP().toString():String("Offline"));if(online){oled.print("RSSI ");oled.println(WiFi.RSSI());}oled.println(online?"Modbus TCP 13031":"Reconnecting");}
+ else if((millis()/5000)%3==1){oled.print("RTU: ");oled.println(!commissioned()?"DISABLED":hasBusOK&&millis()-lastBusOK<15000?"OK":"NO DATA");
  oled.print("Min SOC: ");if(cacheValid&&millis()-cacheAt<15000&&z::validBlock(cached,Z_BATTERY_ID)){oled.print(100-cached[z::DI]);oled.println("%");}else oled.println("--");
- oled.println(soc.locked()?"WRITE LOCKED":soc.busy()?"WORKING":writeEnabled()?"SOC enabled":"READ ONLY");
- oled.print("OK ");oled.print(successful);oled.print(" ERR ");oled.println(failed);
- oled.print("Up ");oled.print(millis()/1000);oled.println(" s");oled.display();
+ oled.println(soc.locked()?"WRITE LOCKED":soc.busy()?"WORKING":writeEnabled()?"SOC enabled":"READ ONLY");oled.print("OK ");oled.print(successful);oled.print(" ERR ");oled.println(failed);}
+ else {oled.println(VERSION);oled.print("Up ");oled.print(millis()/1000);oled.println(" s");oled.println(otaResult.substring(0,42));}
+ oled.display();
 }
-bool netConfig(){
- if(strlen(Z_WIFI_SSID)==0||strlen(Z_API_TOKEN)<32)return false;
- if(!configuredIP.fromString(Z_IP)||!mask.fromString(Z_NETMASK)||!allowed.fromString(Z_ALLOWED_CLIENT)||!allowed2.fromString(Z_ALLOWED_CLIENT2)||!allowed3.fromString(Z_ALLOWED_CLIENT3))return false;
- // Enforce private static address and a trusted same-subnet client; no default route/DNS.
- bool privateIP=configuredIP[0]==10||(configuredIP[0]==172&&configuredIP[1]>=16&&configuredIP[1]<=31)||(configuredIP[0]==192&&configuredIP[1]==168);
- if(!privateIP||mask!=IPAddress(255,255,255,0)||configuredIP[3]==0||configuredIP[3]==255||allowed[3]==0||allowed[3]==255||allowed==configuredIP||!lan(allowed))return false;
- for(auto ip:{allowed2,allowed3})if(ip!=IPAddress(0,0,0,0)&&(!lan(ip)||ip==configuredIP||ip[3]==0||ip[3]==255))return false;
- WiFi.persistent(false);WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);
- if(!WiFi.config(configuredIP,IPAddress(0,0,0,0),mask,IPAddress(0,0,0,0),IPAddress(0,0,0,0))){WiFi.mode(WIFI_OFF);return false;}
- WiFi.begin(Z_WIFI_SSID,Z_WIFI_PASSWORD);return true;
+bool connectWiFi(const Settings& c,bool keepAP){
+ WiFi.persistent(false);WiFi.mode(keepAP?WIFI_AP_STA:WIFI_STA);WiFi.setAutoReconnect(!keepAP);
+ IPAddress a;if(*c.ip){if(!localIP(c.ip,a)||!WiFi.config(a,IPAddress(0,0,0,0),IPAddress(255,255,255,0),IPAddress(0,0,0,0),IPAddress(0,0,0,0)))return false;}
+ else if(!WiFi.config(INADDR_NONE,INADDR_NONE,INADDR_NONE))return false;
+ WiFi.begin(c.ssid,c.pass);return true;
+}
+bool portalClient(){return provisioning&&portal.client().localIP()==WiFi.softAPIP()&&portal.client().remoteIP()[0]==192&&portal.client().remoteIP()[1]==168&&portal.client().remoteIP()[2]==4;}
+void setupPortal(){
+ WiFi.persistent(false);WiFi.mode(WIFI_AP);WiFi.softAPConfig(IPAddress(192,168,4,1),IPAddress(192,168,4,1),IPAddress(255,255,255,0));
+ String name="Zolee-Sofar-"+String(uint32_t(ESP.getEfuseMac()&0xffffff),HEX);
+ if(!WiFi.softAP(name.c_str(),nullptr,1,0,1)){configFault=true;return;}
+ provisioning=true;setupToken=randomToken();dns.start(53,"*",IPAddress(192,168,4,1));
+ portal.on("/",HTTP_GET,[]{if(!portalClient()){portal.send(403);return;}String page=FPSTR(SETUP_PAGE);page.replace("%%TOKEN%%",setupToken);portal.sendHeader("Cache-Control","no-store");portal.send(200,"text/html",page);});
+ portal.on("/setup",HTTP_POST,[]{if(!portalClient()){portal.send(403);return;}if(trying||rebootAt){portal.send(409);return;}
+  Settings c{};if(!copyField(c.ssid,portal.arg("ssid"))||!copyField(c.pass,portal.arg("pass"))||!copyField(c.token,setupToken)||!copyField(c.ip,portal.arg("ip"))||!copyField(c.clients[0],portal.arg("client"))||!validSettings(c)){portal.send(400,"text/plain","Hibas beallitas");return;}
+  candidate=c;trying=connectWiFi(candidate,true);tryStart=millis();setupMessage=trying?"Csatlakozas...":"Beallitasi hiba";portal.send(trying?202:400,"text/plain",setupMessage);
+ });
+ portal.on("/setup/status",HTTP_GET,[]{if(!portalClient()){portal.send(403);return;}portal.send(200,"text/plain",setupMessage);});
+ portal.onNotFound([]{if(!portalClient()){portal.send(403);return;}portal.sendHeader("Location","http://192.168.4.1/");portal.send(302);});portal.begin();
+}
+void tickPortal(){
+ dns.processNextRequest();portal.handleClient();
+ if(trying){
+  if(WiFi.status()==WL_CONNECTED&&privateIP(WiFi.localIP())){
+   if(saveSettings(settingsStore,candidate)){setupMessage="Mentve. Uj IP: "+WiFi.localIP().toString()+":8095; AP kikapcsol.";trying=false;rebootAt=millis()+4000;}
+   else {setupMessage="Mentesi hiba";trying=false;WiFi.disconnect(false,false);WiFi.mode(WIFI_AP);}
+  }else if(millis()-tryStart>=30000){trying=false;WiFi.disconnect(false,false);WiFi.mode(WIFI_AP);setupMessage="Nem sikerult. Ellenorizd az SSID-t es jelszot.";}
+ }
 }
 bool networkConfigured=false;
+void tickUpdates(){
+ if(!online)return;
+ IPAddress ntp,host;bool localTime=*cfg.ntp&&localIP(cfg.ntp,ntp)&&lan(ntp);
+ if(localTime&&!ntpStarted){configTzTime("CET-1CEST,M3.5.0,M10.5.0/3",cfg.ntp);ntpStarted=true;}
+ if(cfg.autoUpdate&&localTime&&!maintenance()&&safeOTA()){
+  time_t now=time(nullptr);struct tm t{};
+  if(now>1700000000&&localtime_r(&now,&t)&&t.tm_hour==0){
+   uint32_t day=(t.tm_year+1900)*1000+t.tm_yday;
+   if(day!=lastAutoDay&&settingsStore.putUInt("otaDay",day)==sizeof(uint32_t)){lastAutoDay=day;updateRequested=true;}
+  }
+ }
+ if(!updateRequested)return;
+ updateRequested=false;
+ if(!safeOTA()||!*cfg.updateHost||!localIP(cfg.updateHost,host)||!lan(host)||!*cfg.updateKey){otaResult="Frissites tiltva / forras hiba";return;}
+ for(auto& c:clients)reset(c);
+ bool restart=false;otaResult=downloadUpdate(cfg,restart);if(restart)rebootAt=millis()+1500;
+}
 }
 void setup(){
  Serial.begin(115200);
  storageReady=prefs.begin("zsofar",false);if(!storageReady)soc.lock("nvs_unavailable");
  else if(prefs.isKey("pending")){if(prefs.getBytesLength("pending")==sizeof soc.j&&prefs.getBytes("pending",&soc.j,sizeof soc.j)==sizeof soc.j&&soc.j.valid(UNIT,Z_BATTERY_ID))soc.lock("pending_after_reboot");else soc.lock("corrupt_pending");}
+ configReady=settingsStore.begin("zsettings",false);
+ if(configReady){lastAutoDay=settingsStore.getUInt("otaDay",0);if(settingsStore.isKey("config")){configured=settingsStore.getBytesLength("config")==sizeof cfg&&settingsStore.getBytes("config",&cfg,sizeof cfg)==sizeof cfg&&validSettings(cfg);configFault=!configured;}}else configFault=true;
  if(commissioned())rtu.begin(9600,SERIAL_8N1,RTU_RX_PIN,RTU_TX_PIN);else {pinMode(RTU_RX_PIN,INPUT);pinMode(RTU_TX_PIN,INPUT);}
  if(Z_OLED){Wire.begin(SDA_PIN,SCL_PIN);Wire.setTimeOut(30);Wire.beginTransmission(Z_OLED_ADDR);
-  if(Wire.endTransmission()==0){displayReady=oled.begin(SSD1306_SWITCHCAPVCC,Z_OLED_ADDR,false,false);if(displayReady)oled.ssd1306_command(SSD1306_SETCONTRAST),oled.ssd1306_command(Z_OLED_CONTRAST);}}
- setupHTTP();networkConfigured=netConfig();
+  if(Wire.endTransmission()==0){displayReady=oled.begin(SSD1306_SWITCHCAPVCC,Z_OLED_ADDR,false,false);if(displayReady)oled.ssd1306_command(SSD1306_SETCONTRAST),oled.ssd1306_command(cfg.contrast);}}
+ setupHTTP();if(configured)networkConfigured=connectWiFi(cfg,false);else if(!configFault)setupPortal();
  display();
 }
 void loop(){
- online=networkConfigured&&WiFi.status()==WL_CONNECTED&&WiFi.localIP()==configuredIP;
+ if(rebootAt&&int32_t(millis()-rebootAt)>=0){ESP.restart();return;}
+ if(provisioning){tickPortal();if(millis()-lastOLED>=1000){lastOLED=millis();display();}delay(2);return;}
+ bool connected=networkConfigured&&WiFi.status()==WL_CONNECTED&&privateIP(WiFi.localIP());
+ if(connected){configuredIP=WiFi.localIP();mask=WiFi.subnetMask();connected=mask==IPAddress(255,255,255,0); // explicit /24 LAN
+  allowed=allowed2=allowed3=IPAddress(0,0,0,0);allowed.fromString(cfg.clients[0]);allowed2.fromString(cfg.clients[1]);allowed3.fromString(cfg.clients[2]);}
+ online=connected;
  if(online&&!services){tcp.begin();web.begin();services=true;}
- if(!online&&services){for(auto &c:clients)reset(c);tcp.end();web.stop();services=false;}
+ if(!online&&services){for(auto &c:clients)reset(c);tcp.end();web.stop();services=false;ntpStarted=false;}
  if(networkConfigured&&!online&&millis()-lastReconnect>=15000){lastReconnect=millis();WiFi.reconnect();}
- if(services){web.handleClient();pollTCP();}
- soc.tick(millis(),bus,journal,UNIT,Z_BATTERY_ID);
- if(commissioned()&&!soc.busy()&&millis()-lastPoll>=10000){lastPoll=millis();bus.read(cached);}
+ if(uploaded.busy()&&millis()-uploadAt>15000){uploaded.abort();uploadAuthorized=uploadOK=false;}
+ if(services){web.handleClient();if(!maintenance())pollTCP();tickUpdates();}
+ if(!maintenance())soc.tick(millis(),bus,journal,UNIT,Z_BATTERY_ID);
+ if(commissioned()&&!soc.busy()&&!maintenance()&&millis()-lastPoll>=10000){lastPoll=millis();bus.read(cached);}
  if(millis()-lastOLED>=1000){lastOLED=millis();display();}
  delay(2);
 }

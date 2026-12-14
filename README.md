@@ -1,5 +1,5 @@
 # Zolee Sofar Data Interface
-**v0.1.0-dev · fejlesztői prototípus – inverterre még nem csatlakoztatható**
+**v0.2.0-dev · helyszíni tesztjelölt – ellenőrzött portkiosztás kötelező**
 
 Felhőmentes, saját USB-alakú csatlakozós adatgyűjtő a SOFAR HYD 10KTL-3PH (G3) inverterhez. Cél: a Solarman LSW3 kiváltása, helyi Modbus TCP és közvetlen Loxone-integráció Synology nélkül. Magyar nyelvű webes diagnosztika, opcionális fehér OLED, saját Bambu P1S-sel nyomtatható ház.
 
@@ -14,19 +14,19 @@ Felhőmentes, saját USB-alakú csatlakozós adatgyűjtő a SOFAR HYD 10KTL-3PH 
 
 ## Funkciók
 
-| Funkció | v0.1.0-dev |
+| Funkció | v0.2.0-dev |
 |---|---|
 | Modbus TCP → RTU átjáró | FC03 / FC04, unit 1, 9600 8N1, 13031/TCP, max. 3 helyi kliens; alapból transport tiltott |
 | Modbus írás | Nyers FC06/FC16 és minden egyéb író funkció elutasítva |
 | SOC határ | A Synology eljárásból újraírt biztonságos 19-regiszteres eljárás, alapból tiltott; csak hitelesített HTTP POST |
 | Közvetlen Loxone | Helyi Modbus TCP olvasás + tokenes HTTP író parancs, külön NAS nélkül |
 | OLED | Wi-Fi, RTU, minimum SOC, írás/zárolás, hibaszámláló, uptime; I2C jelenlétellenőrzés, fordításkor engedélyezhető |
-| Web | 8095/TCP helyi felület; állapot, regiszterlista, függő/utolsó írás, manuális felülvizsgálat |
+| Web | 8095/TCP magyar admin: állapot, regiszterek, SOC, hálózat, helyi OTA |
 | Inverter óra | Nyers RTC-regiszterek olvasása; automatikus és kézi óraírás még nincs portolva |
-| Internet / AP | Nincs WAN-kliens, DNS, NTP, MQTT, felhő, OTA letöltés vagy Wi-Fi AP |
-| Későbbi | Helyi OTA, konfigurációs webadmin, naplógyűrű, helyi időforrásos óraszinkron, energiaértékek OLED lapjai |
+| Internet / AP | Első konfigurációkor nyílt, egy klienses captive portal; mentés után STA; helyi NTP és helyi hitelesített OTA, nincs WAN-kliens |
+| Későbbi | Teljes naplógyűrű, inverter RTC-írás, energiaértékek OLED lapjai |
 
-Az üzembe helyezéskor a statikus IPv4 /24 hálózathoz nincs alapértelmezett átjáró és DNS konfigurálva. A firmware nem kezdeményez internetes kapcsolatot. A routeren is tiltsd a logger **minden WAN/IPv6 kijáratát**, a WAN→LAN és port forward hozzáférést; ezt a készüléken még nem teszteltük. Az HTTP és a Modbus TCP nem titkosított – csak megbízható elkülönített LAN-on használd. A Modbus TCP forrás-IP engedélylistája nem kriptográfiai hitelesítés. HTTP API erős helyi Bearer tokent igényel, a böngésző nem tárolja tartósan. Az AP soha nem indul automatikusan; konfiguráció USB-C-n, helyi builddel.
+A webes konfigurációban választható DHCP vagy statikus /24 IPv4 (statikus esetben nincs átjáró vagy DNS). DHCP esetén a router adhat átjárót; a firmware csak a helyi /24 hálózatban kijelölt numerikus IPv4 címre kezdeményez NTP/OTA kapcsolatot. A routeren tiltsd a logger minden WAN/IPv6 kijáratát és port forward hozzáférését. Az HTTP és a Modbus TCP nem titkosított – csak megbízható elkülönített LAN-on használd. Wi-Fi-jelszó és admin token NVS-ben tárolódik, nincs flash-titkosítás. A nyílt beállító AP csak első használatkor, vagy hitelesített kézi Wi-Fi-reset után indul, sikertelen STA újracsatlakozáskor nem.
 
 ## Hardver
 
@@ -54,12 +54,18 @@ A D0/D1 az UART1 lábai ebben a firmware-ben, szándékosan nem az UART0 boot-ko
 
 ## Fordítás és asztali üzembe helyezés
 
-1. PlatformIO (VS Code vagy CLI). XIAO ESP32-S3 gyári USB-C csatlakozójával a PC-re, külön az inverterről. Ne csatlakoztasd a MAX3232 RS232 oldalt az inverterhez.
-2. Másold az `include/local_config.example.h` fájlt `include/local_config.h` néven. Ez gitignore-ban van. Add meg a saját Wi-Fi-t, legalább 32 karakteres véletlen API tokent és egy még szabad IP-címet, továbbá a Modbus kliens(ek) helyi címeit. A GPIO és port beállítások a forrásban vannak. **Z_UART_CONFIRMED=0, Z_SOC_WRITES=0** marad.
-3. `pio run -e xiao_esp32s3`, feltöltéshez csak az elkülönített ESP-re: `pio run -e xiao_esp32s3 -t upload`. OLED 0x3C (ha a panel más címet használ, csak az azonosított címet állítsd át). Kijelző nélkül is működik.
-4. Böngésző: `http://LOGGER-IP:8095/`. Ellenőrizd az AP hiányát, a státuszt, a helyi kapcsolatot és a tűzfalat.
-5. Csak a fizikai interfész és regiszterprofil igazolása után engedélyezhető az UART. **Először kizárólag olvasás.** A meglévő Loxone RTU kapcsolatot külön ellenőrizd, mert az inverter több interfészének egyidejű viselkedése nem igazolt.
-6. A SOC írást csak a konkrét HYD G3 firmware, unit és ID pontos egyezése, helyi kijelző és teljes 19 regiszteres mentés ellenőrzése után szabad engedélyezni; a fordításkor beállított `Z_SOC_WRITES=1` külön döntés. Ne próbálj írást működő energiarendszeren a gyártói előírás és szakértői ellenőrzés nélkül.
+1. PlatformIO (VS Code vagy CLI). XIAO ESP32-S3 a PC-re USB-C-n, az inverterről leválasztva. `pio run -e xiao_esp32s3 -t upload`. Új két OTA-slotot tartalmazó 8 MB-os partíciós tábla: a v0.1-ről **első alkalommal USB-vel** telepítsd (ne OTA-val). A CI a firmware-t és a bootloader/partíció fájlokat csomagolja. A működő SOC-journal NVS törlése tilos.
+2. A kijelzőn / Wi-Fi listában megjelenik a `Zolee-Sofar-...` nyílt hálózat. Csatlakozz, a captive portal felugorhat; ha nem, nyisd meg a `http://192.168.4.1/` címet. Mentsd el az ott generált 64 karakteres tokent. A nyílt AP-on nincs titkosítás, idegenek közelében ne konfigurálj.
+3. SSID, jelszó, opcionális statikus IP (/24) és első Modbus kliens. Mentéskor az AP rövid ideig nyitva marad; csak sikeres csatlakozás és mentés után újraindul STA módban. Hibás jelszó esetén a varázslóban újrapróbálható. Normál Wi-Fi kieséskor nincs automatikus AP. Ha a később mentett hálózat már nem elérhető, USB szerviz szükséges; a teljes NVS törlése a SOC-journal miatt nem elfogadható. Webes Wi-Fi reset előzetes megerősítéssel, csak elérhető és nem zárolt készüléken.
+4. Böngésző: `http://LOGGER-IP:8095/`, admin tokennel (a Loxone API Bearer tokenként ugyanazt használja). A weben konfigurálható három Modbus kliens, OLED fényerő, helyi OTA, UART és SOC írás. Alapból UART és írás tiltott. A kijelző 5 másodpercenként Wi-Fi (SSID/IP/RSSI), RTU/SOC és firmware/uptime/frissítés nézet között vált.
+5. Csak az inverter fizikai portkiosztásának és jelszintjének igazolása után engedélyezd az UART-t, először csak olvasás. SOC-írás külön igazolással engedélyezhető, a korábbi Synology vezérlés leállítása és az inverter profiljának ellenőrzése után.
+
+## Helyi OTA
+
+- Web: válaszd ki a saját megbízható `firmware.bin` fájlt és add meg a kiadásból ellenőrzött SHA-256 értéket. Windows: `Get-FileHash .\firmware.bin -Algorithm SHA256`. A készülék az inaktív app partícióra ír, a teljes méret és SHA-256, valamint az ESP image ellenőrzése után jelöli ki az új boot partíciót. A feltöltéshez admin token kell. Nincs általános automatikus visszagörgetési garancia, az USB szerviz útvonalát őrizd meg.
+- Azonnali és automatikus frissítéshez állíts be **azonos /24 LAN-on** egy HTTP szervert (IPv4 és port), külön 64 kisbetűs hex HMAC kulcsot, valamint az éjféli automatikához helyi NTP-szervert (IPv4). A kód nem fér hozzá a GitHubhoz. A Budapest időzóna szerint 00:00–00:59 között naponta egyszer ellenőriz (érvényes helyi idő, hálózat, nincs függő/zárolt SOC). Ha újabb hitelesített build van, letölti és telepíti.
+- A helyi frissítési kiszolgáló könyvtárának előállítása: a `FW_BUILD` értékkel azonos számot add meg (v0.2.0-dev: 200). Állítsd be a `ZSDI_OTA_KEY` környezeti változót a készüléken megadott kulcsra. `python tools/publish_update.py firmware.bin ota --build 200`; majd például `python -m http.server 8080 --bind 192.168.2.20 --directory ota` (a saját kiszolgáló LAN-IP-jével). A manifest HMAC-SHA256-tal védi a buildszámot, méretet és bináris hash-t. A kulcsot ne tedd repóba. A fájlos OTA kézzel hitelesített hash-t használ; nincs digitális gyártói aláírás / secure boot. Csak általad tesztelt binárist publikálj. Nincs redirect és nincs automatikus downgrade. A manuális telepítésnél a kompatibilitás és verzió a felhasználó felelőssége.
+- A frissítés alatt az RTU/Modbus műveletek szünetelnek. Függő SOC-tranzakció és zárolás esetén nem frissít. A firmware letöltése szinkron, ezért rövid ideig a web is nem elérhető.
 
 ### Loxone – közvetlenül
 
@@ -90,9 +96,9 @@ A saját, igazolt korábbi konfigurációban a 19 regiszteres FC16 blokk a 0x104
 
 ## 3D nyomtatás
 
-[5 tálcás Bambu 3MF](mechanical/ZoleeSofarDataInterface_prototype.3mf) · [Paraméterezhető OpenSCAD forrás](mechanical/enclosure.scad) · [Szerelési útmutató](docs/mechanical.md)
+[Egytálcás, kétanyagú Bambu 3MF](mechanical/ZoleeSofarDataInterface_one_plate.3mf) · [Paraméterezhető OpenSCAD forrás](mechanical/enclosure.scad) · [Szerelési útmutató](docs/mechanical.md)
 
-A ház prototípus, nem IP-minősített. Három hollandi méret a próbatálcán; külön test, előlap, nyak és 0,8 mm-es ablak. A panelekhez bepattintható tartófülek; a záróhéjak négy csavarral szerelhetők, tömítőcsatornával. A transparent ablak külön nyomtatható vagy 0,8 mm-es valóban átlátszó lapból kivágható.
+A ház prototípus, nem IP-minősített. Három hollandi méret; test, nyak és a kétanyagú előlap ugyanazon a tálcán. A 0,8 mm-es ablak az előlap kétanyagú résztesteként, a helyén nyomtatandó. A panelekhez bepattintható tartófülek; a záróhéjak négy csavarral szerelhetők, tömítőcsatornával. Azonos anyagcsaládú (pl. opaque PETG + clear PETG) filamentet használj. Az optikai tisztaság és vízzárás nem igazolt. A korábbi külön ablakos 3MF a repóban marad.
 
 ## Fejlesztői teszt
 ```sh
@@ -100,7 +106,7 @@ g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude tests/native.cpp -o /tm
 /tmp/native
 pio run -e xiao_esp32s3
 ```
-A CI csak fejlesztői, UART- és írástilott firmware-t készít; nem éles kiadás. Lásd [tesztjegyzék](docs/verification.md).
+A CI fejlesztői, alapból UART- és írástiltott firmware-t készít; nem éles kiadás. Lásd [tesztjegyzék](docs/verification.md).
 
 ## Hivatkozások / források
 

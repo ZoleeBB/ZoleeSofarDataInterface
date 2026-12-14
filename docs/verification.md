@@ -12,3 +12,8 @@
 3. Inverter csak olvasás; több kliens és meglévő Loxone RS485 kapcsolat együtt; UID, címzés, firmware-verzió és teljes 19 regiszteres blokk. Biztonságos leválasztási és visszaállási terv.
 4. SOC írás engedélyezése külön döntés, első szándékos írás a helyi kijelző előtt, két teljes visszaolvasás; megszakadt kommunikáció és áramkimaradás szimulált tesztje NEM üzemelő inverteren. A régi Synology folyamatot állítsd le az új írás engedélyezése előtt.
 5. Nyak, gallér, panel és üveg száraz próba; a ház tömítési/UV/hőtesztje elektronika nélkül, utána teljes készülék hő- és tápterhelés. A 3MF-et Bambu Studio-ban nyisd meg, ellenőrizd a tálcaszámot és a szeletelt pályát.
+
+## v0.2 tesztjelölt
+- Vizsgálandó fizikai eszközön: AP első indítás és csak egy kliens, jelszóhiba, sikeres csatlakozás, megszűnő AP, áramkimaradás, későbbi router-kieséskor nincs AP, admin és Modbus engedélylista.
+- OTA: jó és hibás hash, lejárt/hamis HMAC, régebbi verzió, túlméretes kép, megszakadt feltöltés, Wi-Fi kiesés, más alhálózati forrás tiltása, éjfél egyszer/időzóna, függő SOC blokkolja az OTA-t. USB helyreállítás; nincs automatikus rollback garancia.
+- Kétanyagú tálca: ellenőrizd a csoportosított két rész extruderét, fúvókatisztítást, szeletelő előnézetet és ablak minőségét. A geometriai mesh teszt nem tapadási vagy vízzárási teszt.
