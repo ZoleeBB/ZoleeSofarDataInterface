@@ -3,20 +3,29 @@
 
 Felhőmentes, saját USB-alakú csatlakozós adatgyűjtő a SOFAR HYD 10KTL-3PH (G3) inverterhez. Cél: a Solarman LSW3 kiváltása, helyi Modbus TCP és közvetlen Loxone-integráció Synology nélkül. Magyar nyelvű webes diagnosztika, opcionális fehér OLED, saját Bambu P1S-sel nyomtatható ház.
 
-![Tervezett kapcsolás](docs/wiring.svg)
+![Tervezett natív USB kapcsolás – még nem validált](docs/images/wiring-native-usb.svg)
 
 ## Állapot / fontos biztonsági kapu
 
-- A firmware és a ház **első fejlesztői változat**. A konkrét inverter USB/WiFi loggerportjának adatjelszintje, TX/RX iránya és protokollja **nem igazolt**. A gyári kézikönyv USB D+/D− és 5 V/1 A tápot nevez meg; más LSW5-csereprojekt RS232 illesztőt használ. Ez nem igazolja az LSW3 USB-alakú csatlakozó RS232 bekötését.
-- A MAX3232-t vagy az ESP32 adatpinjeit **ne kösd az inverter D+/D− érintkezőire** dokumentált vagy biztonságosan igazolt kiosztás nélkül. Ha szabványos USB, USB-eszköz implementáció/azonosítás kell, a MAX3232 nem használható. Ha RS485, más illesztő kell. A firmware UART adatútja alapból letiltott.
-- Első teszt PC-ről, az inverterhez fizikailag nem csatlakoztatva. Inverter csatlakozóhoz csak a gyártó előírása szerinti leállítás és az adott csatlakozó, feszültség, jelszint, polaritás és terhelhetőség ellenőrzése után nyúlj. Ne nyisd fel az invertert. Két tápegységet (PC USB-C és inverter USB-A) egyszerre ne csatlakoztass.
+**2026-12-14 – hardvervizsgálat:** a gyári USB-s LSW3 PC-n valóban USB soros eszközként jelentkezik (WCH CH343, VID 1A86, PID 55D3, COM4). A PC-ről passzívan olvasott COM4 forgalomban szabályos Modbus RTU kérések jelentek meg 9600 8N1 beállítással. Ez megerősíti a USB-s adatkapcsolat és a Modbus RTU keretezés használatát. A natív XIAO USB CDC és az inverter USB host kompatibilitása még nincs igazolva.
+
+| Rögzített kérés (hex) | Jelentés |
+|---|---|
+| `01 03 04 40 00 1D 85 27` | Unit 1, FC03, 0x0440 (1088), 29 regiszter; CRC helyes. |
+| `01 03 10 44 00 13 40 D2` | Unit 1, FC03, 0x1044 (4164), 19 regiszter; CRC helyes. A korábbi SOC vezérlésünk által használt blokk olvasása; nem írás. |
+
+Az első kérés két példánya kb. 4 s különbséggel, majd a mintázat kb. 28 s-onként ismétlődött. A 19 regiszteres kérést is ismételte, kb. 8 s különbséggel. Az egybájtos vagy töredékes sorok jelentése nem igazolt. A PC helyettesítette az inverter USB hostját, ezért ez a napló az inverter felé irányuló kéréseket igazolja, nem az inverter válaszait vagy a teljes oda-vissza kommunikációt.
+
+- **A korábbi RS232/MAX3232 koncepció elavult ennél az inverternél. Ne kösd a MAX3232-t a valódi USB adatvonalakra.** Az elsődleges új terv natív USB CDC (ESP32-S3 USB Device). Ha az inverter a generikus CDC eszközt nem fogadja el, tartalék a valódi CH343 USB–UART illesztő 3,3 V-os UART oldallal.
+- A v0.2.0-dev korábbi buildje még UART-alapú, nem natív USB CDC adatút. A natív USB firmware még elkészítendő és tesztelendő; ezzel a dokumentációval NEM lett engedélyezve sem az inverterkommunikáció, sem az SOC írás. 
+- Első teszt PC-ről, az inverterhez fizikailag nem csatlakoztatva. Invertercsatlakozóhoz csak a gyártó előírása szerinti leállítás és a táp/polaritás/terhelhetőség ellenőrzése után nyúlj. Ne nyisd fel az invertert. Két tápegységet (PC USB-C és inverter USB-A) egyszerre ne csatlakoztass.
 - Az eredeti LSW3 működő példányát őrizd meg. Csak az ezt fizikailag kiváltó logger kaphatja a korábbi IP-címet. A port nyitottsága nem jelent igazolt inverterkommunikációt.
 
 ## Funkciók
 
 | Funkció | v0.2.0-dev |
 |---|---|
-| Modbus TCP → RTU átjáró | FC03 / FC04, unit 1, 9600 8N1, 13031/TCP, max. 3 helyi kliens; alapból transport tiltott |
+| Modbus TCP → RTU átjáró | FC03 / FC04, unit 1, 9600 8N1, 13031/TCP, max. 3 helyi kliens; jelenleg UART adatút, alapból tiltott; natív USB CDC adatút következő lépés |
 | Modbus írás | Nyers FC06/FC16 és minden egyéb író funkció elutasítva |
 | SOC határ | A Synology eljárásból újraírt biztonságos 19-regiszteres eljárás, alapból tiltott; csak hitelesített HTTP POST |
 | Közvetlen Loxone | Helyi Modbus TCP olvasás + tokenes HTTP író parancs, külön NAS nélkül |
@@ -34,23 +43,42 @@ A webes konfigurációban választható DHCP vagy statikus /24 IPv4 (statikus es
 |---|---|---|
 | MCU | Seeed XIAO ESP32-S3 (normál, külső antennával) | [10051042](https://www.hestore.hu/prod_10051042.html) |
 | Kijelző | D096-12864-I2C-GV-WH SSD1306; 27,3×27,8×3,7 mm | [10048304](https://www.hestore.hu/prod_10048304.html) |
-| Illesztő (feltételes) | HW-027/MAX3232 3,3 V | [10042118](https://www.hestore.hu/prod_10042118.html) |
+| Soros lezáróellenállás | 2 × 22 Ω, közvetlen USB tesztponti bekötéshez | Meglévő készlet |
+| Tartalék illesztő (csak ha szükséges) | CH343 USB–UART, 3,3 V-os logikai szint | natív USB próba után döntünk |
+| HW-027/MAX3232 | Korábban megrendelve; ezen USB porthoz **nem használható** | [10042118](https://www.hestore.hu/prod_10042118.html) |
 | Csatlakozó | USB-A-EXP-M; 15×30×6 mm teljes méret | [10048084](https://www.hestore.hu/prod_10048084.html) |
 
-A saját logger kizárólag az inverter adatgyűjtő-portjának **ellenőrzött** 5 V táplálását használja; 3,3 V az XIAO szabályozójáról a kijelzőnek és az opcionális illesztőnek. Az áramfelvétel, inrush, stabilitás és hőmérséklet még mérendő. Végleges hardverhez megfelelő túláram-, túlfeszültség- és ESD-védelem, mechanikai tehermentesítés kell. A USB-A panel jelöléseit fizikai pin-számozás helyett használd és ellenőrizd a polaritást.
+A saját logger tervezetten az inverter adatgyűjtő-portjának ellenőrzött 5 V táplálását használja; 3,3 V az XIAO szabályozójáról a kijelzőnek. Az áramfelvétel, inrush, stabilitás és hőmérséklet még mérendő. Végleges hardverhez megfelelő túláram-, túlfeszültség- és ESD-védelem, mechanikai tehermentesítés kell. Az USB-A panel jelöléseit fizikai pin-számozás helyett használd és ellenőrizd a polaritást.
 
-### Bekötés (asztali próba; inverteroldal NEM bekötendő)
+### XIAO ESP32-S3 – elöl- és hátulnézet
 
-| XIAO | OLED | MAX3232 (ha RS232 igazolt) |
+![XIAO ESP32-S3 elölnézet, lábkiosztás](docs/images/xiao-esp32s3-front.webp)
+
+![XIAO ESP32-S3 hátulnézet, D+ és D− tesztpontok](docs/images/xiao-esp32s3-back.webp)
+
+Forrás: a felhasználó által mellékelt HESTORE/Seeed Studio pinout-ábrák; eredeti képek változatlanul. A konkrét panelrevízióhoz a [Seeed Studio dokumentációja](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/) az irányadó.
+
+### Tervezett natív USB bekötés – véglegesítés teszt után
+
+![USB-A és OLED bekötése](docs/images/wiring-native-usb.svg)
+
+| USB-A | XIAO ESP32-S3 | Megjegyzés |
 |---|---|---|
-| 3V3 | VCC | VCC (3.3V) |
-| GND | GND | GND |
-| D4 / GPIO5 | SDA | — |
-| D5 / GPIO6 | SCL | — |
-| D0 / GPIO1 | — | TTL-bemenet (T1IN, MCU TX) |
-| D1 / GPIO2 | — | TTL-kimenet (R1OUT, MCU RX) |
+| VBUS (5 V) | 5V oldalsó pad | Ellenőrzött 5 V táp |
+| GND | GND | Közös GND |
+| D+ | Hátoldali D+ / TP8 (GPIO20) | Egy 22 Ω soros ellenállás a közvetlen processzoroldali tesztponthoz |
+| D− | Hátoldali D− / TP7 (GPIO19) | Egy 22 Ω soros ellenállás a közvetlen processzoroldali tesztponthoz |
 
-A D0/D1 az UART1 lábai ebben a firmware-ben, szándékosan nem az UART0 boot-konzolos D6/D7. A MAX3232 modul feliratainak jelentését a panel adatlapja alapján ellenőrizd; egyes modulok RX/TX jelölése nézőpontfüggő. A MAX3232 RS232-oldalára **nem adunk meg USB-A D+/D− bekötést**, amíg nincs azonos eszközre hiteles forrás. A XIAO USB-C programozó aljzata nem az inverteroldali USB-A.
+| OLED | XIAO ESP32-S3 |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| SDA | D4 / GPIO5 |
+| SCL | D5 / GPIO6 |
+
+A Seeed V1.3 kapcsolási rajzon ellenőrzött TP7/TP8 a gyári 22 Ω ellenállások processzor felőli oldalán található. A fenti két további ellenállás **csak a processzor felőli tesztpontokra történő közvetlen bekötéshez** kell; szabványos USB-A–USB-C adatkábeles próbánál nem. A panelváltozatot és a tesztpontokat forrasztás előtt áramtalanítva folytonosságméréssel ellenőrizni kell. Az adatvezetékek legyenek rövidek, együtt vezetve és tehermentesítve; a csatlakozó és a vezetékek ne terheljék a tesztpontokat. Az USB-C és a direkt USB-A nem használható egyszerre; először a gyári USB-C csatlakozóval, adatkábel segítségével PC-n tesztelünk, és csak kompatibilitás igazolása után készül a végleges forrasztás.
+
+A korábbi [UART/MAX3232 diagram](docs/wiring.svg) történeti referencia, **nem az USB port bekötési rajza; ehhez az inverterhez ne használd**.
 
 ## Fordítás és asztali üzembe helyezés
 
@@ -58,7 +86,7 @@ A D0/D1 az UART1 lábai ebben a firmware-ben, szándékosan nem az UART0 boot-ko
 2. A kijelzőn / Wi-Fi listában megjelenik a `Zolee-Sofar-...` nyílt hálózat. Csatlakozz, a captive portal felugorhat; ha nem, nyisd meg a `http://192.168.4.1/` címet. Mentsd el az ott generált 64 karakteres tokent. A nyílt AP-on nincs titkosítás, idegenek közelében ne konfigurálj.
 3. SSID, jelszó, opcionális statikus IP (/24) és első Modbus kliens. Mentéskor az AP rövid ideig nyitva marad; csak sikeres csatlakozás és mentés után újraindul STA módban. Hibás jelszó esetén a varázslóban újrapróbálható. Normál Wi-Fi kieséskor nincs automatikus AP. Ha a később mentett hálózat már nem elérhető, USB szerviz szükséges; a teljes NVS törlése a SOC-journal miatt nem elfogadható. Webes Wi-Fi reset előzetes megerősítéssel, csak elérhető és nem zárolt készüléken.
 4. Böngésző: `http://LOGGER-IP:8095/`, admin tokennel (a Loxone API Bearer tokenként ugyanazt használja). A weben konfigurálható három Modbus kliens, OLED fényerő, helyi OTA, UART és SOC írás. Alapból UART és írás tiltott. A kijelző 5 másodpercenként Wi-Fi (SSID/IP/RSSI), RTU/SOC és firmware/uptime/frissítés nézet között vált.
-5. Csak az inverter fizikai portkiosztásának és jelszintjének igazolása után engedélyezd az UART-t, először csak olvasás. SOC-írás külön igazolással engedélyezhető, a korábbi Synology vezérlés leállítása és az inverter profiljának ellenőrzése után.
+5. A natív USB CDC adatút fejlesztése után PC-s USB-szimulátorral ellenőrizd a kérés/válasz forgalmat. Csak a fizikai port és az USB kompatibilitás igazolása után következik az inverteren kizárólag olvasás. A v0.2.0-dev UART-ját ehhez ne engedélyezd. SOC-írás külön igazolással engedélyezhető, a korábbi Synology vezérlés leállítása és az inverter profiljának ellenőrzése után.
 
 ## Helyi OTA
 
@@ -98,7 +126,7 @@ A saját, igazolt korábbi konfigurációban a 19 regiszteres FC16 blokk a 0x104
 
 [Egytálcás, kétanyagú Bambu 3MF](mechanical/ZoleeSofarDataInterface_one_plate.3mf) · [Paraméterezhető OpenSCAD forrás](mechanical/enclosure.scad) · [Szerelési útmutató](docs/mechanical.md)
 
-A ház prototípus, nem IP-minősített. Három hollandi méret; test, nyak és a kétanyagú előlap ugyanazon a tálcán. A 0,8 mm-es ablak az előlap kétanyagú résztesteként, a helyén nyomtatandó. A panelekhez bepattintható tartófülek; a záróhéjak négy csavarral szerelhetők, tömítőcsatornával. Azonos anyagcsaládú (pl. opaque PETG + clear PETG) filamentet használj. Az optikai tisztaság és vízzárás nem igazolt. A korábbi külön ablakos 3MF a repóban marad.
+A ház még a korábbi hardverelrendezés prototípusa; a MAX3232 helyének elhagyása és a közvetlen USB bekötés után pontosítjuk. Nem IP-minősített. Három hollandi méret; test, nyak és a kétanyagú előlap ugyanazon a tálcán. A 0,8 mm-es ablak az előlap kétanyagú résztesteként, a helyén nyomtatandó. A panelekhez bepattintható tartófülek; a záróhéjak négy csavarral szerelhetők, tömítőcsatornával. Azonos anyagcsaládú (pl. opaque PETG + clear PETG) filamentet használj. Az optikai tisztaság és vízzárás nem igazolt. A korábbi külön ablakos 3MF a repóban marad.
 
 ## Fejlesztői teszt
 ```sh
@@ -115,4 +143,6 @@ A CI fejlesztői, alapból UART- és írástiltott firmware-t készít; nem éle
 - [SOFAR HYD 5–20KTL-3PH, gyári kézikönyv](https://www.sofarsolar.com/upload/file/20230927/1695796807552068864.pdf) – USB/WiFi és COM interfész.
 - [SOFAR Modbus User Guide 2023](https://www.photovoltaikforum.com/core/attachment/452254-sofar-modbus-user-guide-2023-07-23-pdf/) és [G3 protokoll 2021](https://community.jeedom.com/uploads/short-url/h2ifBNaahtgfHSUtD5b6y63ftq5.pdf) – blokkprofilok, nem csereszabatosak.
 - [XIAO ESP32-S3 pinout](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/) – lábkiosztás.
+- [Seeed XIAO ESP32-S3 V1.3 kapcsolási rajz](https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32S3/res/XIAO_ESP32S3_V1.3_SCH_260115.pdf) – USB soros 22 Ω ellenállások és adatpontok.
+- [WCH CH343 Linux driver](https://github.com/WCHSoftGroup/ch343ser_linux) – gyári USB–UART illesztő, CDC-ACM kompatibilitás.
 - Saját Zolee Sofar Battery Control v0.1.8: a helyi forrás és korábbi igazolt próbák, különösen a V120005 G3 + ID 0 profil. Nem másoltunk külső projekt forráskódját; a firmware saját megvalósítás. Harmadik fél függőségei saját licenceiket megtartják. A projekt végleges licencét a tulajdonos választja ki.
