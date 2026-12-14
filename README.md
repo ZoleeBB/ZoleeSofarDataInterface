@@ -1,5 +1,5 @@
 # Zolee Sofar Data Interface
-**v0.2.0-dev · helyszíni tesztjelölt – ellenőrzött portkiosztás kötelező**
+**v0.3.0-dev · natív USB CDC, kizárólag olvasási tesztjelölt**
 
 Felhőmentes, saját USB-alakú csatlakozós adatgyűjtő a SOFAR HYD 10KTL-3PH (G3) inverterhez. Cél: a Solarman LSW3 kiváltása, helyi Modbus TCP és közvetlen Loxone-integráció Synology nélkül. Magyar nyelvű webes diagnosztika, opcionális fehér OLED, saját Bambu P1S-sel nyomtatható ház.
 
@@ -17,18 +17,18 @@ Felhőmentes, saját USB-alakú csatlakozós adatgyűjtő a SOFAR HYD 10KTL-3PH 
 Az első kérés két példánya kb. 4 s különbséggel, majd a mintázat kb. 28 s-onként ismétlődött. A 19 regiszteres kérést is ismételte, kb. 8 s különbséggel. Az egybájtos vagy töredékes sorok jelentése nem igazolt. A PC helyettesítette az inverter USB hostját, ezért ez a napló az inverter felé irányuló kéréseket igazolja, nem az inverter válaszait vagy a teljes oda-vissza kommunikációt.
 
 - **A korábbi RS232/MAX3232 koncepció elavult ennél az inverternél. Ne kösd a MAX3232-t a valódi USB adatvonalakra.** Az elsődleges új terv natív USB CDC (ESP32-S3 USB Device). Ha az inverter a generikus CDC eszközt nem fogadja el, tartalék a valódi CH343 USB–UART illesztő 3,3 V-os UART oldallal.
-- A v0.2.0-dev korábbi buildje még UART-alapú, nem natív USB CDC adatút. A natív USB firmware még elkészítendő és tesztelendő; ezzel a dokumentációval NEM lett engedélyezve sem az inverterkommunikáció, sem az SOC írás. 
+- A v0.3.0-dev natív USB CDC Device adatútja a XIAO saját USB-azonosítóját használja, nem emulálja a CH343 VID/PID-jét. Az inverter USB host kompatibilitása még nem igazolt. Az első kiadásban az inverterírás fordításkor tiltott; az olvasás külön engedélyezhető. 
 - Első teszt PC-ről, az inverterhez fizikailag nem csatlakoztatva. Invertercsatlakozóhoz csak a gyártó előírása szerinti leállítás és a táp/polaritás/terhelhetőség ellenőrzése után nyúlj. Ne nyisd fel az invertert. Két tápegységet (PC USB-C és inverter USB-A) egyszerre ne csatlakoztass.
 - Az eredeti LSW3 működő példányát őrizd meg. Csak az ezt fizikailag kiváltó logger kaphatja a korábbi IP-címet. A port nyitottsága nem jelent igazolt inverterkommunikációt.
 
 ## Funkciók
 
-| Funkció | v0.2.0-dev |
+| Funkció | v0.3.0-dev |
 |---|---|
-| Modbus TCP → RTU átjáró | FC03 / FC04, unit 1, 9600 8N1, 13031/TCP, max. 3 helyi kliens; jelenleg UART adatút, alapból tiltott; natív USB CDC adatút következő lépés |
+| Modbus TCP → RTU átjáró | FC03 / FC04, unit 1, 9600 8N1, 13031/TCP, max. 3 helyi kliens; natív USB CDC Device, alapból tiltott olvasás |
 | Modbus írás | Nyers FC06/FC16 és minden egyéb író funkció elutasítva |
-| SOC határ | A Synology eljárásból újraírt biztonságos 19-regiszteres eljárás, alapból tiltott; csak hitelesített HTTP POST |
-| Közvetlen Loxone | Helyi Modbus TCP olvasás + tokenes HTTP író parancs, külön NAS nélkül |
+| SOC határ | A Synology eljárásból újraírt biztonságos 19-regiszteres eljárás, a régi biztonsági logika megmaradt, írás ebben a buildben fordításkor tiltott |
+| Közvetlen Loxone | Helyi Modbus TCP olvasás, külön NAS nélkül; HTTP SOC írás csak későbbi validált kiadásban |
 | OLED | Wi-Fi, RTU, minimum SOC, írás/zárolás, hibaszámláló, uptime; I2C jelenlétellenőrzés, fordításkor engedélyezhető |
 | Web | 8095/TCP magyar admin: állapot, regiszterek, SOC, hálózat, helyi OTA |
 | Inverter óra | Nyers RTC-regiszterek olvasása; automatikus és kézi óraírás még nincs portolva |
@@ -85,14 +85,14 @@ A korábbi [UART/MAX3232 diagram](docs/wiring.svg) történeti referencia, **nem
 1. PlatformIO (VS Code vagy CLI). XIAO ESP32-S3 a PC-re USB-C-n, az inverterről leválasztva. `pio run -e xiao_esp32s3 -t upload`. Új két OTA-slotot tartalmazó 8 MB-os partíciós tábla: a v0.1-ről **első alkalommal USB-vel** telepítsd (ne OTA-val). A CI a firmware-t és a bootloader/partíció fájlokat csomagolja. A működő SOC-journal NVS törlése tilos.
 2. A kijelzőn / Wi-Fi listában megjelenik a `Zolee-Sofar-...` nyílt hálózat. Csatlakozz, a captive portal felugorhat; ha nem, nyisd meg a `http://192.168.4.1/` címet. Mentsd el az ott generált 64 karakteres tokent. A nyílt AP-on nincs titkosítás, idegenek közelében ne konfigurálj.
 3. SSID, jelszó, opcionális statikus IP (/24) és első Modbus kliens. Mentéskor az AP rövid ideig nyitva marad; csak sikeres csatlakozás és mentés után újraindul STA módban. Hibás jelszó esetén a varázslóban újrapróbálható. Normál Wi-Fi kieséskor nincs automatikus AP. Ha a később mentett hálózat már nem elérhető, USB szerviz szükséges; a teljes NVS törlése a SOC-journal miatt nem elfogadható. Webes Wi-Fi reset előzetes megerősítéssel, csak elérhető és nem zárolt készüléken.
-4. Böngésző: `http://LOGGER-IP:8095/`, admin tokennel (a Loxone API Bearer tokenként ugyanazt használja). A weben konfigurálható három Modbus kliens, OLED fényerő, helyi OTA, UART és SOC írás. Alapból UART és írás tiltott. A kijelző 5 másodpercenként Wi-Fi (SSID/IP/RSSI), RTU/SOC és firmware/uptime/frissítés nézet között vált.
-5. A natív USB CDC adatút fejlesztése után PC-s USB-szimulátorral ellenőrizd a kérés/válasz forgalmat. Csak a fizikai port és az USB kompatibilitás igazolása után következik az inverteren kizárólag olvasás. A v0.2.0-dev UART-ját ehhez ne engedélyezd. SOC-írás külön igazolással engedélyezhető, a korábbi Synology vezérlés leállítása és az inverter profiljának ellenőrzése után.
+4. Böngésző: `http://LOGGER-IP:8095/`, admin tokennel (a Loxone API Bearer tokenként ugyanazt használja). A weben konfigurálható három Modbus kliens, OLED fényerő, helyi OTA és USB CDC olvasás. Alapból az olvasás tiltott; az írás ebben a kiadásban nem engedélyezhető. A kijelző 5 másodpercenként Wi-Fi (SSID/IP/RSSI), USB/RTU/SOC és firmware/uptime/frissítés nézet között vált.
+5. PC-s USB-szimulátorral ellenőrizd a kérés/válasz forgalmat (COM port megnyitása 9600 8N1, DTR aktív). A weben a *USB teszt (0x0440)* gomb a gyári logger megfigyelt kérését, az *Akkuregiszterek (0x1044)* a második kérését küldi el. USB enumeráció, nyitott CDC kapcsolat, sikeres CRC-ellenőrzött válasz külön állapot. Csak ezután jöhet a helyszíni, kizárólag olvasási teszt. Ha a host nem fogadja el a generikus CDC eszközt, a valódi CH343-alapú illesztő a következő út. A v0.2.0-dev UART engedélyét migrációkor töröljük, Wi-Fi konfiguráció megmarad.
 
 ## Helyi OTA
 
 - Web: válaszd ki a saját megbízható `firmware.bin` fájlt és add meg a kiadásból ellenőrzött SHA-256 értéket. Windows: `Get-FileHash .\firmware.bin -Algorithm SHA256`. A készülék az inaktív app partícióra ír, a teljes méret és SHA-256, valamint az ESP image ellenőrzése után jelöli ki az új boot partíciót. A feltöltéshez admin token kell. Nincs általános automatikus visszagörgetési garancia, az USB szerviz útvonalát őrizd meg.
 - Azonnali és automatikus frissítéshez állíts be **azonos /24 LAN-on** egy HTTP szervert (IPv4 és port), külön 64 kisbetűs hex HMAC kulcsot, valamint az éjféli automatikához helyi NTP-szervert (IPv4). A kód nem fér hozzá a GitHubhoz. A Budapest időzóna szerint 00:00–00:59 között naponta egyszer ellenőriz (érvényes helyi idő, hálózat, nincs függő/zárolt SOC). Ha újabb hitelesített build van, letölti és telepíti.
-- A helyi frissítési kiszolgáló könyvtárának előállítása: a `FW_BUILD` értékkel azonos számot add meg (v0.2.0-dev: 200). Állítsd be a `ZSDI_OTA_KEY` környezeti változót a készüléken megadott kulcsra. `python tools/publish_update.py firmware.bin ota --build 200`; majd például `python -m http.server 8080 --bind 192.168.2.20 --directory ota` (a saját kiszolgáló LAN-IP-jével). A manifest HMAC-SHA256-tal védi a buildszámot, méretet és bináris hash-t. A kulcsot ne tedd repóba. A fájlos OTA kézzel hitelesített hash-t használ; nincs digitális gyártói aláírás / secure boot. Csak általad tesztelt binárist publikálj. Nincs redirect és nincs automatikus downgrade. A manuális telepítésnél a kompatibilitás és verzió a felhasználó felelőssége.
+- A helyi frissítési kiszolgáló könyvtárának előállítása: a `FW_BUILD` értékkel azonos számot add meg (v0.3.0-dev: 300). Állítsd be a `ZSDI_OTA_KEY` környezeti változót a készüléken megadott kulcsra. `python tools/publish_update.py firmware.bin ota --build 300`; majd például `python -m http.server 8080 --bind 192.168.2.20 --directory ota` (a saját kiszolgáló LAN-IP-jével). A manifest HMAC-SHA256-tal védi a buildszámot, méretet és bináris hash-t. A kulcsot ne tedd repóba. A fájlos OTA kézzel hitelesített hash-t használ; nincs digitális gyártói aláírás / secure boot. Csak általad tesztelt binárist publikálj. Nincs redirect és nincs automatikus downgrade. A manuális telepítésnél a kompatibilitás és verzió a felhasználó felelőssége.
 - A frissítés alatt az RTU/Modbus műveletek szünetelnek. Függő SOC-tranzakció és zárolás esetén nem frissít. A firmware letöltése szinkron, ezért rövid ideig a web is nem elérhető.
 
 ### Loxone – közvetlenül
@@ -134,7 +134,13 @@ g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude tests/native.cpp -o /tm
 /tmp/native
 pio run -e xiao_esp32s3
 ```
-A CI fejlesztői, alapból UART- és írástiltott firmware-t készít; nem éles kiadás. Lásd [tesztjegyzék](docs/verification.md).
+A CI minden push/PR esetén ellenőrzi a kódot. A kiadási Action a main ágon az include/version.h módosításakor vagy kézi indítással fordít, natív teszteket futtat, csomagol és új verziószám esetén GitHub Release-t publikál. A már meglévő release-t nem írja felül. Lásd [tesztjegyzék](docs/verification.md).
+
+### Letölthető kiadások
+
+A [Releases](https://github.com/ZoleeBB/ZoleeSofarDataInterface/releases) oldalon a verzióhoz tartozó -ota.bin (webes frissítéshez), -first-flash.zip (első telepítéshez bootloader, partíciók, boot_app0, firmware, FLASH.txt útmutató), SHA256SUMS.txt és build-info.txt található. A -dev verziók előzetes kiadások. Első telepítéskor az inverter legyen leválasztva, a XIAO USB-C-n kapjon tápot, és szükség esetén BOOT+RESET segítségével lépj ROM letöltési módba. A fájlos OTA-hoz csak a -ota.bin használható. A kiadási folyamat internetet használ a GitHub runneren; a logger nem csatlakozik a GitHubhoz, helyi OTA marad.
+
+Az OLED VCC alapértelmezésben a XIAO 3V3 kivezetése: a modul 3,3–5 V táptartományt támogat, de 5 V-os tápnál ellenőrizni kell, nem húzza-e fel 5 V-ra az I²C SDA/SCL vonalakat. A XIAO 3,3 V logikáját ne tedd ki 5 V-nak.
 
 ## Hivatkozások / források
 

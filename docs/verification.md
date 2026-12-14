@@ -21,4 +21,9 @@
 ## 2026-12-14 USB vizsgálat
 - Gyári LSW3 Windows enumeráció: USB-Enhanced-SERIAL CH343, VID 1A86/PID 55D3, COM4.
 - 9600 8N1 passzív logger-forgalom: `01 03 04 40 00 1D 85 27` és `01 03 10 44 00 13 40 D2` – CRC mindkettőn helyes; egység 1, FC03. Az inverter nem volt csatlakoztatva, így az inverter válaszait nem teszteltük. Az egybájtos sorok nem igazoltak.
-- Natív USB CDC fejlesztés, PC-s inverter-szimulátor és tényleges inverter USB host kompatibilitásteszt még hátravan. A MAX3232-es terv ennél az inverternél elavult.
+- Natív USB CDC adatút elkészült a v0.3.0-dev-ben. PC-s inverter-szimulátor és tényleges inverter USB host kompatibilitásteszt még hátravan. A MAX3232-es terv ennél az inverternél elavult.
+
+## v0.3.0-dev
+- Natív tesztek: két rögzített kérés pontos CRC-je, USB-n fragmentált 255 bájtos válasz, többletbájt, hibás egység/funkció/bájtszám/CRC, Modbus kivétel. Írás fordításkor tiltva.
+- Fizikai próbán vizsgálandó: USB enumeráció, DTR, ismert két kérés, érvényes válasz, leválás és újracsatlakozás, timeout, Wi-Fi/Modbus TCP híd. Az USB válasz hosszából állapítjuk meg a keret végét, nem UART 6 ms rés alapján.
+- Kiadási Action összeállítja a factory első telepítő ZIP-et és az OTA binárist, SHA-256 ellenőrzőösszegekkel. Kész release nem bizonyít hardverkompatibilitást.

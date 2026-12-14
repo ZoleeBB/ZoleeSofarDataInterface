@@ -1,5 +1,9 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <USB.h>
+#include <USBCDC.h>
+#include <tusb.h>
+#include "rtu_rx.h"
 #include <WebServer.h>
 #include <Preferences.h>
 #include <Wire.h>
@@ -18,9 +22,12 @@
 #endif
 namespace {
 constexpr uint8_t UNIT=1;
-constexpr int RTU_RX_PIN=2, RTU_TX_PIN=1, SDA_PIN=5, SCL_PIN=6; // XIAO D1, D0, D4, D5; avoid boot-console UART0 pins
+constexpr int SDA_PIN=5, SCL_PIN=6; // XIAO D4, D5; native USB uses GPIO19/20
 constexpr uint16_t PORT=13031;
-HardwareSerial rtu(1);
+USBCDC rtu(0);
+bool usbReady=false;
+bool usbMounted(){return usbReady&&tud_mounted();}
+bool usbOpen(){return usbMounted()&&tud_cdc_n_connected(0);}
 WebServer web(8095);
 WiFiServer tcp(PORT);
 Preferences prefs,settingsStore;
@@ -44,7 +51,7 @@ uint32_t successful=0, failed=0;
 const char* VERSION=FW_VERSION;
 bool maintenance();
 bool commissioned(){return configured&&cfg.uart!=0;}
-bool writeEnabled(){return commissioned() && cfg.writes && storageReady && !soc.locked() && !maintenance();}
+bool writeEnabled(){return USB_WRITE_TESTED && commissioned() && cfg.writes && storageReady && !soc.locked() && !maintenance();}
 bool lan(IPAddress ip){
  if(!online||!privateIP(ip)||ip==configuredIP)return false;
  for(int i=0;i<4;i++)if((ip[i]&mask[i])!=(configuredIP[i]&mask[i]))return false;
@@ -64,35 +71,37 @@ void json(int code,const String& body){web.sendHeader("Cache-Control","no-store"
 class Bus {
 public:
  uint32_t now()const{return millis();}
- // One transaction at a time; transport is disabled until hardware is verified.
- // Idle silence and inter-character gap at 9600 8N1. Never silently trim extra bytes.
+ // One transaction at a time, native USB CDC device. The inverter is the USB host.
  size_t exchange(const uint8_t* req,size_t len,uint8_t* out,uint32_t timeout,bool& sent,bool& invalid){
   sent=false;invalid=false;
-  if(!commissioned())return 0;
-  while(uint32_t(millis()-lastExchangeEnd)<5)delay(1);
+  if(!commissioned()||!usbOpen()||len<8)return 0;
+  if(req[1]!=3&&req[1]!=4&&(!USB_WRITE_TESTED||req[1]!=16)){invalid=true;return 0;}
+  while(uint32_t(millis()-lastExchangeEnd)<40)delay(1);
   uint32_t quiet=millis(),start=quiet;
-  while(uint32_t(millis()-quiet)<5){
-   while(rtu.available()){rtu.read();quiet=millis();if(uint32_t(quiet-start)>100){invalid=true;return 0;}}
-   if(uint32_t(millis()-start)>100){invalid=true;return 0;} delay(1);
+  while(uint32_t(millis()-quiet)<40){
+   while(rtu.available()){rtu.read();quiet=millis();if(uint32_t(quiet-start)>250){invalid=true;return 0;}}
+   if(!usbOpen()||uint32_t(millis()-start)>250){invalid=true;return 0;}delay(1);
   }
-  if(rtu.write(req,len)!=len){invalid=true;return 0;}
-  rtu.flush();sent=true;
-  size_t n=0;start=millis();uint32_t last=start;
+  if(!usbOpen()||rtu.write(req,len)!=len){invalid=true;lastExchangeEnd=millis();return 0;}
+  sent=true;z::RtuRx frame(out,req[0],req[1],z::be(req+4));start=millis();uint32_t last=start;
   while(uint32_t(millis()-start)<timeout){
+   if(!usbOpen()){invalid=true;break;}
    while(rtu.available()){
-    if(n>=256){invalid=true;lastExchangeEnd=millis();return n;}
-    out[n++]=uint8_t(rtu.read());last=millis();
+    int byte=rtu.read();if(byte<0)break;
+    frame.push(uint8_t(byte));last=millis();
+    if(frame.invalid)break;
    }
-   if(n && uint32_t(millis()-last)>=6)break;
+   if(frame.invalid){invalid=true;break;}
+   if(frame.complete()&&uint32_t(millis()-last)>=40){invalid=!frame.valid();lastExchangeEnd=millis();return frame.n;}
    delay(1);
   }
-  lastExchangeEnd=millis();return n;
+  invalid=invalid||frame.n!=0;lastExchangeEnd=millis();return frame.n;
  }
  uint8_t readRegs(uint8_t fc,uint16_t start,uint16_t count,uint16_t* out){
-  if(!commissioned())return 10;
+  if(!commissioned()||!usbOpen())return 10;
   uint8_t q[8],r[256];bool sent,invalid;
   auto l=z::readFrame(q,UNIT,fc,start,count);
-  auto n=exchange(q,l,r,1500,sent,invalid);
+  auto n=exchange(q,l,r,3000,sent,invalid);
   if(!invalid&&sent&&z::readResponse(r,n,UNIT,fc,count,out)){
    successful++;hasBusOK=true;lastBusOK=millis();return 0;
   }
@@ -100,7 +109,7 @@ public:
  }
  bool read(z::Block& b){bool ok=readRegs(3,z::START,z::N,b.data())==0;cacheValid=ok;if(ok){cached=b;cacheAt=millis();}return ok;}
  int write(const z::Block& b){
-  if(!commissioned()||!cfg.writes||!storageReady)return -1;
+  if(!USB_WRITE_TESTED||!commissioned()||!cfg.writes||!storageReady)return -1;
   cacheValid=false;uint8_t q[64],r[256];bool sent,invalid;
   size_t n=exchange(q,z::writeFrame(q,UNIT,b),r,15000,sent,invalid);
   if(!sent||invalid)return -1;
@@ -130,6 +139,7 @@ String blockJson(const z::Block& b){
 }
 String state(){
  String s="{\"version\":\"";s+=VERSION;s+="\",\"uart_confirmed\":";s+=commissioned()?"true":"false";
+ s+=",\"transport\":\"usb_cdc\",\"usb_mounted\":";s+=usbMounted()?"true":"false";s+=",\"usb_open\":";s+=usbOpen()?"true":"false";s+=",\"usb_confirmed\":";s+=commissioned()?"true":"false";
  s+=",\"writes_enabled\":";s+=writeEnabled()?"true":"false";s+=",\"pending\":";s+=(soc.busy()||soc.locked())?"true":"false";
  s+=",\"locked\":";s+=soc.locked()?"true":"false";s+=",\"result\":\"";s+=soc.result;s+="\"";
  s+=",\"uptime\":";s+=String(millis()/1000);
@@ -146,6 +156,9 @@ void setupHTTP(){
  web.on("/api/inspect",HTTP_GET,[]{if(!auth())return;if(soc.busy()||maintenance()){json(409,"{\"error\":\"busy\"}");return;}
   z::Block b;if(!bus.read(b)){json(503,"{\"error\":\"inverter unavailable\"}");return;}
   lastPoll=millis();json(200,String("{\"start\":4164,\"registers\":")+blockJson(b)+"}");});
+ web.on("/api/usb/probe",HTTP_GET,[]{if(!auth())return;if(soc.busy()||maintenance()){json(409,"{\"error\":\"busy\"}");return;}
+  uint16_t v[29];if(bus.readRegs(3,0x0440,29,v)!=0){json(503,state());return;}
+  String result="{\"start\":1088,\"registers\":[";for(size_t i=0;i<29;i++){if(i)result+=",";result+=String(v[i]);}json(200,result+"]}");});
  web.on("/api/logs",HTTP_GET,[]{if(!auth())return;String s="{\"state\":"+state();
   if(storageReady&&prefs.isKey("pending")){z::Journal j;if(prefs.getBytes("pending",&j,sizeof j)==sizeof j&&j.valid(UNIT,Z_BATTERY_ID)){s+=",\"before\":"+blockJson(j.before)+",\"expected\":"+blockJson(j.expected);}else s+=",\"journal_error\":true";}
   Receipt rec{};if(storageReady&&prefs.getBytesLength("last")==sizeof rec&&prefs.getBytes("last",&rec,sizeof rec)==sizeof rec&&rec.record.valid(UNIT,Z_BATTERY_ID)){s+=",\"last_expected\":"+blockJson(rec.record.expected);s+=",\"last_before\":"+blockJson(rec.record.before);s+=",\"last_applied\":";s+=rec.applied?"true":"false";}
@@ -165,6 +178,7 @@ void setupHTTP(){
   Settings c=cfg;uint32_t port,contrast;
   if(!copyField(c.ip,web.arg("ip"))||!copyField(c.clients[0],web.arg("client1"))||!copyField(c.clients[1],web.arg("client2"))||!copyField(c.clients[2],web.arg("client3"))||!copyField(c.updateHost,web.arg("host"))||!copyField(c.ntp,web.arg("ntp"))||!number(web.arg("port"),port)||port<1||port>65535||!number(web.arg("brightness"),contrast)||contrast>255||(*web.arg("key").c_str()&&!copyField(c.updateKey,web.arg("key")))){json(400,"{\"error\":\"invalid settings\"}");return;}
   c.updatePort=port;c.contrast=contrast;c.autoUpdate=web.arg("auto")=="1";c.uart=web.arg("uart")=="1";c.writes=web.arg("writes")=="1";
+  if(c.writes&&!USB_WRITE_TESTED){json(400,"{\"error\":\"read-only USB test firmware\"}");return;}
   if((c.uart&&!cfg.uart&&web.arg("hardware")!="YES")||(c.writes&&!cfg.writes&&web.arg("profile")!="YES")){json(400,"{\"error\":\"commissioning confirmation required\"}");return;}
   IPAddress ip;for(const char* x:{c.updateHost,c.ntp,c.clients[0],c.clients[1],c.clients[2]})if(*x&&(!localIP(x,ip)||!lan(ip))){json(400,"{\"error\":\"local subnet only\"}");return;}
   if(!saveSettings(settingsStore,c)){json(400,"{\"error\":\"settings invalid or save failed\"}");return;}
@@ -229,7 +243,7 @@ void display(){
  if(provisioning){oled.println("WiFi SETUP");oled.println(WiFi.softAPSSID());oled.println("192.168.4.1");oled.println(trying?"Connecting...":"Open setup");}
  else if(configFault){oled.println("CONFIG ERROR");oled.println("USB service");}
  else if((millis()/5000)%3==0){oled.println("WiFi");oled.println(cfg.ssid);oled.println(online?WiFi.localIP().toString():String("Offline"));if(online){oled.print("RSSI ");oled.println(WiFi.RSSI());}oled.println(online?"Modbus TCP 13031":"Reconnecting");}
- else if((millis()/5000)%3==1){oled.print("RTU: ");oled.println(!commissioned()?"DISABLED":hasBusOK&&millis()-lastBusOK<15000?"OK":"NO DATA");
+ else if((millis()/5000)%3==1){oled.print("USB: ");oled.println(!usbMounted()?"NO HOST":!usbOpen()?"NO DTR":!commissioned()?"DISABLED":hasBusOK&&millis()-lastBusOK<15000?"OK":"NO DATA");
  oled.print("Min SOC: ");if(cacheValid&&millis()-cacheAt<15000&&z::validBlock(cached,Z_BATTERY_ID)){oled.print(100-cached[z::DI]);oled.println("%");}else oled.println("--");
  oled.println(soc.locked()?"WRITE LOCKED":soc.busy()?"WORKING":writeEnabled()?"SOC enabled":"READ ONLY");oled.print("OK ");oled.print(successful);oled.print(" ERR ");oled.println(failed);}
  else {oled.println(VERSION);oled.print("Up ");oled.print(millis()/1000);oled.println(" s");oled.println(otaResult.substring(0,42));}
@@ -284,12 +298,23 @@ void tickUpdates(){
 }
 }
 void setup(){
- Serial.begin(115200);
+ // No console on the Modbus data channel. Do not emulate the CH343 identity.
+ rtu.enableReboot(false);rtu.setTxTimeoutMs(100);bool usbBufferOK=rtu.setRxBufferSize(1024)==1024;rtu.begin(9600);
+ USB.manufacturerName("Zolee");USB.productName("Zolee Sofar Data Interface");usbReady=USB.begin()&&usbBufferOK;
  storageReady=prefs.begin("zsofar",false);if(!storageReady)soc.lock("nvs_unavailable");
  else if(prefs.isKey("pending")){if(prefs.getBytesLength("pending")==sizeof soc.j&&prefs.getBytes("pending",&soc.j,sizeof soc.j)==sizeof soc.j&&soc.j.valid(UNIT,Z_BATTERY_ID))soc.lock("pending_after_reboot");else soc.lock("corrupt_pending");}
  configReady=settingsStore.begin("zsettings",false);
- if(configReady){lastAutoDay=settingsStore.getUInt("otaDay",0);if(settingsStore.isKey("config")){configured=settingsStore.getBytesLength("config")==sizeof cfg&&settingsStore.getBytes("config",&cfg,sizeof cfg)==sizeof cfg&&validSettings(cfg);configFault=!configured;}}else configFault=true;
- if(commissioned())rtu.begin(9600,SERIAL_8N1,RTU_RX_PIN,RTU_TX_PIN);else {pinMode(RTU_RX_PIN,INPUT);pinMode(RTU_TX_PIN,INPUT);}
+ if(configReady){
+  lastAutoDay=settingsStore.getUInt("otaDay",0);
+  if(settingsStore.isKey("config")){
+   bool loaded=settingsStore.getBytesLength("config")==sizeof cfg&&settingsStore.getBytes("config",&cfg,sizeof cfg)==sizeof cfg;
+   if(loaded&&cfg.magic==0x5a444932){
+    cfg.magic=0x5a444933;cfg.uart=cfg.writes=0; // Old UART approval cannot approve USB.
+    loaded=saveSettings(settingsStore,cfg);
+   }
+   configured=loaded&&validSettings(cfg);configFault=!configured;
+  }
+ }else configFault=true;
  if(Z_OLED){Wire.begin(SDA_PIN,SCL_PIN);Wire.setTimeOut(30);Wire.beginTransmission(Z_OLED_ADDR);
   if(Wire.endTransmission()==0){displayReady=oled.begin(SSD1306_SWITCHCAPVCC,Z_OLED_ADDR,false,false);if(displayReady)oled.ssd1306_command(SSD1306_SETCONTRAST),oled.ssd1306_command(cfg.contrast);}}
  setupHTTP();if(configured)networkConfigured=connectWiFi(cfg,false);else if(!configFault)setupPortal();

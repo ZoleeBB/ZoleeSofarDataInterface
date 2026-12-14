@@ -1,4 +1,6 @@
 #include "protocol.h"
+#include "rtu_rx.h"
+#include "version.h"
 #include "soc.h"
 #include <cassert>
 #include <iostream>
@@ -24,6 +26,21 @@ int main(){
  q[7]=16;assert(parse(q,sizeof q,r,1)==Error::Function);q[7]=3;q[11]=0;assert(parse(q,sizeof q,r,1)==Error::Value);
  q[11]=19;q[6]=0;assert(parse(q,sizeof q,r,1)==Error::Path);q[6]=1;q[2]=1;assert(parse(q,sizeof q,r,1)==Error::Value);
  uint8_t ans[]={1,3,2,0,75,0,0};appendCrc(ans,5);uint16_t out;assert(readResponse(ans,7,1,3,1,&out)&&out==75);ans[3]^=1;assert(!readResponse(ans,7,1,3,1,&out));
+ // Exact requests captured from the factory USB logger.
+ const uint8_t observed1[]={1,3,4,0x40,0,0x1d,0x85,0x27};
+ const uint8_t observed2[]={1,3,0x10,0x44,0,0x13,0x40,0xd2};
+ readFrame(f,1,3,0x0440,29);assert(std::equal(f,f+8,observed1)&&crcOk(observed1,8));
+ readFrame(f,1,3,0x1044,19);assert(std::equal(f,f+8,observed2)&&crcOk(observed2,8));
+ uint8_t rx[256],response[255]={1,3,250};appendCrc(response,253);
+ {RtuRx a(rx,1,3,125);for(size_t i=0;i<64;i++)a.push(response[i]);assert(!a.complete()&&!a.invalid);
+  for(size_t i=64;i<255;i++)a.push(response[i]);
+  assert(a.valid());a.push(0);assert(a.invalid&&!a.valid());}
+ {RtuRx a(rx,1,3,125);a.push(1);a.push(3);a.push(2);assert(a.invalid);}
+ {RtuRx a(rx,1,3,125);a.push(2);assert(a.invalid);}
+ {RtuRx a(rx,1,3,125);a.push(1);a.push(4);assert(a.invalid);}
+ {RtuRx a(rx,1,3,125);response[254]^=1;for(auto b:response)a.push(b);assert(a.complete()&&!a.valid());response[254]^=1;}
+ {uint8_t ex[]={1,0x83,2,0,0};appendCrc(ex,3);RtuRx a(rx,1,3,29);for(auto b:ex)a.push(b);assert(a.valid()&&exception(rx,a.n,1,3)==2);}
+ static_assert(!USB_WRITE_TESTED,"Initial USB test release must not write");
  int v;assert(socText("30",v)&&v==30&&!socText("9",v)&&!socText("100",v)&&!socText("30.0",v));
  Block expected,cmd;auto base=original();assert(target(base,0,30,expected,cmd)&&expected[DI]==70&&cmd[CI]==1);
  assert(!target(base,1,30,expected,cmd));assert(!target(base,0,9,expected,cmd));

@@ -1,0 +1,61 @@
+name: Firmware release
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'include/version.h'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: firmware-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude tests/native.cpp -o /tmp/native && /tmp/native
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install platformio==6.1.18
+      - run: pio run -e xiao_esp32s3
+      - name: Package verified firmware
+        run: |
+          python tools/package_release.py --boot-app "$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" --commit "$GITHUB_SHA"
+          cd dist
+          sha256sum --check SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
+      - name: Publish new immutable-version release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$(python tools/package_release.py --version)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; no files replaced."
+            exit 0
+          fi
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          flags=()
+          if [[ "$tag" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" "${flags[@]}" --title "Zolee Sofar Data Interface $tag" --notes "XIAO ESP32-S3 (8 MB). OTA .bin for web updates; first-flash ZIP for initial USB installation. Verify SHA256SUMS.txt. Test builds are not hardware-validated. See README and verification checklist."

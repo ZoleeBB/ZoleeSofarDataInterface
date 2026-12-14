@@ -7,8 +7,7 @@
 #include <mbedtls/sha256.h>
 #include "settings.h"
 #include <limits.h>
-constexpr uint32_t FW_BUILD=200;
-constexpr const char* FW_VERSION="0.2.0-dev";
+#include "version.h"
 inline String hexBytes(const unsigned char* b,size_t n){const char* h="0123456789abcdef";String s;s.reserve(2*n);for(size_t i=0;i<n;i++){s+=h[b[i]>>4];s+=h[b[i]&15];}return s;}
 inline bool sameSecret(const String& a,const String& b){if(a.length()!=b.length())return false;unsigned d=0;for(size_t i=0;i<a.length();i++)d|=a[i]^b[i];return d==0;}
 inline bool number(const String& s,uint32_t& v){if(!s.length()||s.length()>10)return false;v=0;for(size_t i=0;i<s.length();i++){if(s[i]<'0'||s[i]>'9'||v>(UINT32_MAX-unsigned(s[i]-'0'))/10)return false;v=v*10+unsigned(s[i]-'0');}return true;}

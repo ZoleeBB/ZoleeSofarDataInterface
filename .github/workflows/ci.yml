@@ -15,7 +15,7 @@ jobs:
       - run: pio run -e xiao_esp32s3
       - uses: actions/upload-artifact@v4
         with:
-          name: sofar-v0.2.0-dev-test-firmware
+          name: sofar-test-firmware-${{ github.sha }}
           path: |
             .pio/build/xiao_esp32s3/firmware.bin
             .pio/build/xiao_esp32s3/bootloader.bin
