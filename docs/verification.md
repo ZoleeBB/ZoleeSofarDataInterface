@@ -61,3 +61,34 @@
 - Első USBPcap felvétel: 16 csomag; a második, már csatlakozott eszközre szűrt kísérlet üres. A teljes megismételt felvétel (új csatlakozó eszköz + 9600 8N1 passzív COM olvasás): 68 csomag, 74,33 s, 3273 bájt, érvényes PCAP linktype 249; minden csomag a logger eszközcímén vagy a címkiosztás előtti 255 címen.
 - Windows WCH driver: vendor control IN `c0 5f 00 00 00 00 07 00` → `45 08` kétszer. Vendor OUT `40 a1 9c c3 02 d9 00 00`, a COM beállítása során `40 a1 9c c3 02 b2 00 00`; `40 a4 ff 00 00 00 00 00`, továbbá DF és 9F wValue alacsony bájt. A [WCH driver](https://github.com/WCHSoftGroup/ch343ser_linux/blob/main/driver/ch343.c) és [definíciói](https://github.com/WCHSoftGroup/ch343ser_linux/blob/main/driver/ch343.h) alapján 0x5F chipverzió/típus, 0xA1 soros paraméterezés, 0xA4 modemvezérlés. A 0x83 interrupt IN státuszüzenet: `08 ff ff 97 00 80 0f` (háromszor); részletes bitek jelentése nem igazolt.
 - A 0x82 bulk IN végponton négyszer a `01 03 04 40 00 1D 85 27` RTU olvasási kérés (egyszer két USB csomagra bontva), páronként kb. 4 s különbséggel; további egybájtos E0/F0/F0/C8, jelentésük nem igazolt. Nincs bulk OUT alkalmazásadat a rögzítésben. A PC a logger USB hostja volt, az inverter nem csatlakozott; inverteres enumeráció/handshake nem bizonyított. Az új CH343P összehasonlítása után döntünk; nem módosítjuk a gyári EEPROM-ot, nem szükséges firmware változtatás a mostani PC-s eredmény alapján.
+
+## 2026-12-14 – Inverter USB host statikus elemzése
+
+### Vizsgálati alap
+
+A felhasználó által telepített `ESHV_ARM.bin` (467968 bájt, SHA-256 `71a34724dd18dc0f6175c824ac4dd7a92b3d550404abec79e0d3a77eaf9f2bc9`) olvasható Cortex-M Thumb gépi kód. A virtuális címek a 0x8000 képbázissal értendők; LLVM Thumb disassemblerrel ellenőrizve. Csak helyi, statikus vizsgálat történt, az eredeti gyári firmware-ek módosítása vagy telepítése nélkül. A gyári binárisokat, visszafejtett programkódot és egyedi eszközazonosítókat nem publikáljuk; az alábbiak saját interoperabilitási megfigyeléseink.
+
+### USB eszközfelismerés
+
+- A firmware-ben tömegtároló (MSC) és CDC soros USB interfész kezelése is megtalálható, valamint az USBFault hibaszöveg.
+- A 0x37EA8 felismerési rutin interfész-leírók 5/6. bájtját összehasonlítja 02/02-vel (CDC kommunikáció/ACM), külön 5/6/7. bájtját 0A/00/00-val (CDC Data); mindkét interfészt megköveteli. A kommunikációs interfész protokollbájtját ez a rutin nem ellenőrzi. Ez megfelel a gyári logger PC-n látott leíróinak.
+- A 0x38C2C lekérdező rutin 10-es választója a device descriptor 10–11. bájtjából képezi a PID-et (a 11-es választó a 8–9. bájtból a VID-et). A 0x37F54–0x37F90 rész explicit PID 0x1410 és 0x55D3 összehasonlítást végez; 0x1410 másik inicializálási módot választ, 0x55D3 ugyanazt az 1-es módot, mint az egyéb PID-ek az itt vizsgált CDC útvonalon. Ez **nem** kizárólagos VID/PID engedélylista. Más kódrészekből további feltétel nem zárható ki. A CH340C sikertelenségére erős magyarázat a szokásos vendor-specific interfész és a CDC interfészpár hiánya (a D1 konkrét leíróját nem rögzítettük).
+
+### CDC soros inicializálás
+
+- A 0x38666–0x38784 inicializálás a 0x55D3-hoz is kiválasztott 1-es útvonalon hétbájtos line coding adatot állít be: 115200 baud, bCharFormat=1, bParityType=0, bDataBits=8; 0x382FC–0x38318 a 0x21/0x20 SET_LINE_CODING kérést készíti elő. A CDC szabvány szerinti értelmezés 8N1.5; a tényleges CH343 UART stop bit és baud viselkedését még mérni kell. Az eltérő (2-es) mód gyártóspecifikus vezérlést használ. Ez statikusan azonosított inicializálás, nem élő inverteres USBPcap vagy logikai analizátoros mérés.
+- A PC-re csatlakoztatott gyári loggerből 9600 8N1 mellett CRC-helyes RTU kérések jöttek, ez más host/beállítás. A CH343 adatlapja opcionális automatikus baudrate-illesztést is leír 115200-ig, de a gyári logger és a vásárolt modul aktuális beállítása ismeretlen. Forrás: [CH343 adatlap](https://www.wch-ic.com/downloads/CH343DS1_PDF.html) és a [CDC line coding mezők](https://ww1.microchip.com/downloads/en/AppNotes/01164a.pdf). Nem feltételezhető automatikusan, hogy a kész inverter–CH343P–XIAO UART kapcsolat 9600-as lesz.
+
+### Egybájtos adatok és a kézfogás kérdése
+
+A bulk IN egybájtos E0/F0/C8/E9/E8 sorozat kézfogásként **nem igazolt**. A PC-s naplóban az inverter nem volt jelen, nincs ismert host válasz. Lehetséges eltérő baudrate-et próbáló logger vagy más protokoll; a pontos jelentés ismeretlen. Nem küldünk az inverternek találomra ilyen bájtokat. A Windows WCH driver vezérlőkéréseit sem azonosítjuk az inverter saját hostkéréseivel.
+
+### Következő validációs terv
+
+1. A megérkező CH343P USB-leíróinak összehasonlítása PC-n a gyári loggerrel.
+2. 3,3 V VIO és táplálás ellenőrzése; PC-s szimuláció 9600 és 115200 mellett.
+3. Firmware-ben kézzel választható UART profil (115200, 8N1.5 / igazolt modulformátum, és 9600, 8N1) és passzív diagnosztika.
+4. Az inverteren ellenőrzött csatlakozás, ikon/ID145 megfigyelése, kizárólag a két korábban igazolt FC03 olvasás. Nincs automatikus próbasorozat, ismeretlen handshake vagy regiszterírás. Hibánál visszaállás a gyári loggerre.
+5. Csak érvényes, CRC-ellenőrzött válasz és sikeres helyszíni próba után lehet a megfelelő profilt véglegesíteni.
+
+A firmware működési paramétereit ebben a dokumentációs változtatásban nem módosítottuk. A részletes saját vizsgálati megfigyelések repóban való mentését a felhasználó külön engedélyezte.
