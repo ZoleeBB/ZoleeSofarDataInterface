@@ -92,3 +92,11 @@ A bulk IN egybájtos E0/F0/C8/E9/E8 sorozat kézfogásként **nem igazolt**. A P
 5. Csak érvényes, CRC-ellenőrzött válasz és sikeres helyszíni próba után lehet a megfelelő profilt véglegesíteni.
 
 A firmware működési paramétereit ebben a dokumentációs változtatásban nem módosítottuk. A részletes saját vizsgálati megfigyelések repóban való mentését a felhasználó külön engedélyezte.
+
+
+## v0.4.1-dev – Választható UART1 profil
+
+- Kezdő profil 115200 / 8N1.5 a statikus USB host vizsgálat alapján; 4800–115200 megadott baudrate-ek, 8N1/8N1.5/8N2 választható. Az ESP-IDF UART stopbit beállítása és visszaolvasása, baudrate visszaolvasás (±2%) ellenőrzött a kódban; sikertelen indulásnál nincs olvasás. Ez nem igazolja a CH343P fizikai UART formátumát.
+- Hitelesített külön POST /api/uart/profile; profilváltás előtti adatkérés tiltás, TCP kapcsolatok megszakítása, NVS mentés és visszaolvasás, UART újrainicializálás újraindítás nélkül. Próba, cache, passzív napló és régi üzembehelyezési engedély törlése. Új profil után legalább 5 s stabilizálódás + kézi kétkéréses próba; nincs automatikus keresés vagy írás. Változatlan működő profil megőrzi az engedélyt; hiba esetén tiltott UART és kézi újrapróbálás.
+- Régi v2/v3/v4 NVS rekord migrációja új rekordba (legacy méret 336 bájt); hálózat és admin token megmarad, jóváhagyás törlődik. Natív C++17 tesztek: megengedett baud/stop párok, érvénytelen értékek, profilváltási engedély-visszavonás, régi magic értékek és migráció. A Modbus/SOC regressziós tesztek és PC-s szintetikus keretek tesztjei sikeresek; a webes JS szintaktikai ellenőrzése sikeres.
+- Fizikai validáció hátravan: PC-s 115200 8N1 és 9600 8N1 próba, visszaváltás és áramtalanítás utáni mentett profil, újrapróbálás nélküli TCP tiltás, hibás NVS mentés, UART konfiguráció visszaolvasása, majd inverter USB ikon/ID145 és érvényes válasz. 8N1.5 PC driver támogatás külön ellenőrzendő. Nem módosítjuk a gyári logger vagy a CH343 EEPROM beállításait. Minden inverterírás továbbra is fordításkor tiltott.

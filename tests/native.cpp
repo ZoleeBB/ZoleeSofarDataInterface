@@ -2,6 +2,8 @@
 #include "rtu_rx.h"
 #include "version.h"
 #include "link_policy.h"
+#include "settings_record.h"
+#include <cstring>
 #include "soc.h"
 #include <cassert>
 #include <iostream>
@@ -21,6 +23,29 @@ Block original(){Block b{};b[DI]=75;b[EI]=90;return b;}
 void step(Soc& s,Bus& b,Storage& st){b.t+=20000;s.tick(b.t,b,st,1,0);}
 void finish(Soc& s,Bus& b,Storage& st){for(int i=0;i<20&&s.busy();i++)step(s,b,st);}
 int main(){
+ static_assert(sizeof(SettingsV4)==336,"Legacy NVS ABI");
+ Settings oldNew{};assert(oldNew.magic==SETTINGS_MAGIC&&validProfile(oldNew.serial)&&oldNew.serial.baud==115200&&oldNew.serial.stop==15);
+ SettingsV4 old{};std::strcpy(old.ssid,"test");std::strcpy(old.token,"token");old.uart=old.writes=1;old.contrast=77;
+ for(uint32_t magic:{0x5a444932u,0x5a444933u,0x5a444934u}){
+  Settings migrated{};old.magic=magic;assert(migrateSettings(old,migrated));
+  assert(migrated.magic==SETTINGS_MAGIC&&!migrated.uart&&!migrated.writes&&migrated.contrast==77);
+  assert(!std::strcmp(migrated.ssid,"test")&&!std::strcmp(migrated.token,"token"));
+  assert(validProfile(migrated.serial)&&migrated.serial.baud==115200&&migrated.serial.stop==15);
+ }
+ old.magic=123;assert(!migrateSettings(old,oldNew));
+ for(uint32_t baud:{4800u,9600u,19200u,38400u,57600u,115200u})
+  for(uint8_t stop:{10,15,20}){
+   Settings next{};next.uart=next.writes=1;
+   UartProfile p{baud,stop,{}};assert(validProfile(p)&&changeProfile(next,p)&&sameProfile(next.serial,p));
+   assert(!next.uart&&!next.writes&&!readAllowed(next.uart,false,3,0x1044,19));
+  }
+ {Settings next{};next.uart=1;const auto initial=next.serial;
+  assert(!changeProfile(next,UartProfile{0,10,{}})&&!changeProfile(next,UartProfile{115200,11,{}}));
+  assert(!changeProfile(next,UartProfile{9600,10,{1,0,0}})&&next.uart&&sameProfile(next.serial,initial));
+  assert(!sameProfile(initial,UartProfile{115200,10,{}})&&!sameProfile(initial,UartProfile{9600,15,{}}));
+ }
+ assert(!supportedStop(256+10)&&!supportedBaud(1000000)&&!supportedStop(0));
+
  uint8_t f[260];auto n=readFrame(f,1,3,0,1);assert(n==8&&f[6]==0x84&&f[7]==0x0a&&crcOk(f,n));
  uint8_t q[]={0x12,0x34,0,0,0,6,1,3,0x10,0x44,0,19};Request r{};
  assert(parse(q,sizeof q,r,1)==Error::OK&&r.start==START&&r.tid==0x1234);
@@ -65,3 +90,4 @@ int main(){
  {Soc s;Bus b;Storage st;b.b=base;st.canFinish=false;s.enqueue(30,0);finish(s,b,st);assert(s.locked()&&st.pending&&b.writes==1);}
  std::cout<<"Protocol / SOC safety tests passed\n";
 }
+

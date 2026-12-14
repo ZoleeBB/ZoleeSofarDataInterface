@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <driver/uart.h>
 #include <WiFi.h>
 #include "link_policy.h"
 #include "rtu_rx.h"
@@ -24,7 +25,7 @@ constexpr int RTU_TX_PIN=1,RTU_RX_PIN=2,SDA_PIN=5,SCL_PIN=6; // XIAO D0/D1 UART1
 constexpr uint16_t PORT=13031;
 HardwareSerial rtu(1); // Separate from ROM/console UART0 (D6/D7).
 bool uartReady=false,probeActive=false,probePassed=false,hasProbed=false;
-uint32_t onlineSince=0,lastProbe=0;
+uint32_t onlineSince=0,lastProbe=0,uartChangedAt=0;
 String lastPair="null",lastTxHex="-",lastRxHex="-",lastLinkResult="Not tested";
 bool lastSent=false;
 uint32_t discardedRx=0;
@@ -52,6 +53,35 @@ IPAddress configuredIP,mask,allowed,allowed2,allowed3;
 uint32_t successful=0, failed=0;
 const char* VERSION=FW_VERSION;
 bool maintenance();
+void disconnectClients();
+void clearLinkEvidence(){
+ probeActive=probePassed=hasProbed=hasBusOK=cacheValid=lastSent=false;
+ startupRxStored=0;startupRxTotal=startupRxFirstMs=startupRxLastMs=0;
+ lastProbe=lastBusOK=cacheAt=discardedRx=successful=failed=0;
+ lastPair="null";lastTxHex=lastRxHex="-";lastLinkResult="Not tested";
+ lastPoll=lastExchangeEnd=uartChangedAt=millis();
+}
+bool initUART(){
+ uartReady=false;
+ rtu.end();
+ clearLinkEvidence();
+ if(!validProfile(cfg.serial))return false;
+ bool rxBufferOK=rtu.setRxBufferSize(1024)==1024;
+ if(!rxBufferOK)return false;
+ rtu.begin(cfg.serial.baud,SERIAL_8N1,RTU_RX_PIN,RTU_TX_PIN);
+ rtu.setDebugOutput(false);
+ if(!rtu){rtu.end();return false;}
+ const uart_stop_bits_t wanted=cfg.serial.stop==10?UART_STOP_BITS_1:cfg.serial.stop==15?UART_STOP_BITS_1_5:UART_STOP_BITS_2;
+ uart_stop_bits_t actual=UART_STOP_BITS_1;
+ uint32_t actualBaud=0;
+ uartReady=uart_set_stop_bits(UART_NUM_1,wanted)==ESP_OK&&
+  uart_get_stop_bits(UART_NUM_1,&actual)==ESP_OK&&actual==wanted&&
+  uart_get_baudrate(UART_NUM_1,&actualBaud)==ESP_OK&&
+  actualBaud>=cfg.serial.baud-cfg.serial.baud/50&&actualBaud<=cfg.serial.baud+cfg.serial.baud/50;
+ if(!uartReady)rtu.end();
+ uartChangedAt=millis();
+ return uartReady;
+}
 bool commissioned(){return configured&&uartReady&&cfg.uart!=0;}
 bool writeEnabled(){return RTU_WRITE_TESTED && commissioned() && cfg.writes && storageReady && !soc.locked() && !maintenance();}
 bool lan(IPAddress ip){
@@ -72,7 +102,7 @@ bool auth(){
 void json(int code,const String& body){web.sendHeader("Cache-Control","no-store");web.send(code,"application/json",body);}
 bool probeReady(){
  return configured&&online&&uartReady&&!probeActive&&!soc.busy()&&!maintenance()&&
- millis()>=15000&&uint32_t(millis()-onlineSince)>=5000&&(!hasProbed||uint32_t(millis()-lastProbe)>=10000);
+ millis()>=15000&&uint32_t(millis()-uartChangedAt)>=5000&&uint32_t(millis()-onlineSince)>=5000&&(!hasProbed||uint32_t(millis()-lastProbe)>=10000);
 }
 String hexFrame(const uint8_t* b,size_t n){
  const char* h="0123456789ABCDEF";String s;s.reserve(3*n);
@@ -175,6 +205,7 @@ String blockJson(const z::Block& b){
 String state(){
  String s="{\"version\":\"";s+=VERSION;s+="\",\"uart_confirmed\":";s+=commissioned()?"true":"false";
  s+=",\"transport\":\"ch343p_uart1\",\"usb_host_status\":\"not_observable\",\"uart_ready\":";s+=uartReady?"true":"false";
+ s+=",\"uart_baud\":"+String(cfg.serial.baud)+",\"uart_stop\":"+String(cfg.serial.stop)+",\"uart_format\":\""+String(stopLabel(cfg.serial.stop))+"\"";
  s+=",\"link_ok\":";s+=(hasBusOK&&uint32_t(millis()-lastBusOK)<15000)?"true":"false";
  s+=",\"probe_ready\":";s+=probeReady()?"true":"false";s+=",\"probe_passed\":";s+=probePassed?"true":"false";
  s+=",\"last_pair\":";s+=lastPair;
@@ -200,6 +231,22 @@ void setupHTTP(){
  web.on("/api/inspect",HTTP_GET,[]{if(!auth())return;if(soc.busy()||maintenance()){json(409,"{\"error\":\"busy\"}");return;}
   z::Block b;if(!bus.read(b)){json(503,"{\"error\":\"inverter unavailable\"}");return;}
   lastPoll=millis();json(200,String("{\"start\":4164,\"registers\":")+blockJson(b)+"}");});
+ web.on("/api/uart/profile",HTTP_POST,[]{if(!auth())return;
+  if(!configReady||probeActive||!safeOTA()){json(409,"{\"error\":\"busy or locked\"}");return;}
+  uint32_t baud,stop;
+  if(!number(web.arg("baud"),baud)||!number(web.arg("stop"),stop)||!supportedBaud(baud)||!supportedStop(stop)){
+   json(400,"{\"error\":\"unsupported UART profile\"}");return;
+  }
+  UartProfile profile{baud,uint8_t(stop),{}};
+  if(sameProfile(cfg.serial,profile)&&uartReady){json(200,state());return;}
+  Settings next=cfg;if(!changeProfile(next,profile)){json(400,"{\"error\":\"invalid UART profile\"}");return;}
+  // Suspend all data paths before saving. No traffic can be sent with stale approval.
+  uartReady=false;rtu.end();clearLinkEvidence();disconnectClients();cfg.uart=cfg.writes=0;
+  if(!saveSettings(settingsStore,next)){json(500,"{\"error\":\"profile save failed; UART disabled, retry\"}");return;}
+  cfg=next;
+  if(!initUART()){json(503,state());return;}
+  json(200,state());
+ });
  web.on("/api/uart/probe",HTTP_POST,[]{if(!auth())return;
   if(web.arg("confirmed")!="YES"||!probeReady()){json(409,state());return;}
   captureStartupRx();probeActive=true;probePassed=false;bool firstOK=false,secondOK=false;
@@ -257,6 +304,7 @@ void setupHTTP(){
 struct Client {WiFiClient conn;uint8_t b[260];size_t n=0;uint32_t start=0,last=0;};
 Client clients[3];
 void reset(Client& c){c.conn.stop();c.n=0;c.start=c.last=0;}
+void disconnectClients(){for(auto& c:clients)reset(c);}
 void serve(Client& c,size_t n){
  z::Request r{};uint8_t out[260];uint16_t values[125];
  auto err=z::parse(c.b,n,r,UNIT);
@@ -294,6 +342,7 @@ void display(){
  else if(configFault){oled.println("CONFIG ERROR");oled.println("USB service");}
  else if((millis()/5000)%3==0){oled.println("WiFi");oled.println(cfg.ssid);oled.println(online?WiFi.localIP().toString():String("Offline"));if(online){oled.print("RSSI ");oled.println(WiFi.RSSI());}oled.println(online?"Modbus TCP 13031":"Reconnecting");}
  else if((millis()/5000)%3==1){oled.print("CH343: ");oled.println(!uartReady?"UART ERR":!commissioned()?(probePassed?"TEST OK":"TEST ONLY"):hasBusOK&&millis()-lastBusOK<15000?"OK":"NO DATA");
+ oled.print(cfg.serial.baud);oled.print(" ");oled.println(stopLabel(cfg.serial.stop));
  oled.print("Min SOC: ");if(cacheValid&&millis()-cacheAt<15000&&z::validBlock(cached,Z_BATTERY_ID)){oled.print(100-cached[z::DI]);oled.println("%");}else oled.println("--");
  oled.println(soc.locked()?"WRITE LOCKED":soc.busy()?"WORKING":writeEnabled()?"SOC enabled":"READ ONLY");oled.print("OK ");oled.print(successful);oled.print(" ERR ");oled.println(failed);}
  else {oled.println(VERSION);oled.print("Up ");oled.print(millis()/1000);oled.println(" s");oled.println(otaResult.substring(0,42));}
@@ -348,22 +397,25 @@ void tickUpdates(){
 }
 }
 void setup(){
- // UART1 on D0/D1, no console or ROM boot log on this data channel.
- bool rxBufferOK=rtu.setRxBufferSize(1024)==1024;rtu.begin(9600,SERIAL_8N1,RTU_RX_PIN,RTU_TX_PIN);rtu.setDebugOutput(false);uartReady=rxBufferOK&&bool(rtu);
  storageReady=prefs.begin("zsofar",false);if(!storageReady)soc.lock("nvs_unavailable");
  else if(prefs.isKey("pending")){if(prefs.getBytesLength("pending")==sizeof soc.j&&prefs.getBytes("pending",&soc.j,sizeof soc.j)==sizeof soc.j&&soc.j.valid(UNIT,Z_BATTERY_ID))soc.lock("pending_after_reboot");else soc.lock("corrupt_pending");}
  configReady=settingsStore.begin("zsettings",false);
  if(configReady){
   lastAutoDay=settingsStore.getUInt("otaDay",0);
   if(settingsStore.isKey("config")){
-   bool loaded=settingsStore.getBytesLength("config")==sizeof cfg&&settingsStore.getBytes("config",&cfg,sizeof cfg)==sizeof cfg;
-   if(loaded&&(cfg.magic==0x5a444932||cfg.magic==0x5a444933)){
-    cfg.magic=0x5a444934;cfg.uart=cfg.writes=0; // Old transport approval does not approve CH343P.
-    loaded=saveSettings(settingsStore,cfg);
+   const size_t len=settingsStore.getBytesLength("config");
+   bool loaded=false;
+   if(len==sizeof cfg)loaded=settingsStore.getBytes("config",&cfg,sizeof cfg)==sizeof cfg;
+   else if(len==sizeof(SettingsV4)){
+    SettingsV4 old{};
+    loaded=settingsStore.getBytes("config",&old,sizeof old)==sizeof old&&
+     migrateSettings(old,cfg)&&saveSettings(settingsStore,cfg);
    }
    configured=loaded&&validSettings(cfg);configFault=!configured;
   }
  }else configFault=true;
+ // Load the saved profile before touching UART1; no automatic reads before approval.
+ if(!configFault)initUART();
  if(Z_OLED){Wire.begin(SDA_PIN,SCL_PIN);Wire.setTimeOut(30);Wire.beginTransmission(Z_OLED_ADDR);
   if(Wire.endTransmission()==0){displayReady=oled.begin(SSD1306_SWITCHCAPVCC,Z_OLED_ADDR,false,false);if(displayReady)oled.ssd1306_command(SSD1306_SETCONTRAST),oled.ssd1306_command(cfg.contrast);}}
  setupHTTP();if(configured)networkConfigured=connectWiFi(cfg,false);else if(!configFault)setupPortal();
@@ -389,3 +441,4 @@ void loop(){
  if(millis()-lastOLED>=1000){lastOLED=millis();display();}
  delay(2);
 }
+

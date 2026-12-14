@@ -37,14 +37,14 @@ def self_test():
     assert reply(bytes.fromhex("01 03 04 40 00 1D 85 26")) is None
     print("Synthetic RTU tests passed.")
 
-def simulate(port):
+def simulate(port, baud=115200, stop=1):
     import serial
     s = serial.Serial()
     s.port = port
-    s.baudrate = 9600
+    s.baudrate = baud
     s.bytesize = serial.EIGHTBITS
     s.parity = serial.PARITY_NONE
-    s.stopbits = serial.STOPBITS_ONE
+    s.stopbits = stop
     s.timeout = 0.1
     s.write_timeout = 1
     s.dtr = False
@@ -54,7 +54,7 @@ def simulate(port):
         # Clear stale bytes from the PC port before the manual probe.
         time.sleep(2)
         s.reset_input_buffer()
-        print(f"PC TEST: {port} 9600 8N1. Synthetic values only. Ctrl+C to stop.")
+        print(f"PC TEST: {port} {baud} 8N{stop:g}. Synthetic values only. Ctrl+C to stop.")
         pending = bytearray()
         while True:
             pending.extend(s.read(max(1, min(256, s.in_waiting))))
@@ -83,11 +83,14 @@ if __name__ == "__main__":
     sub.add_parser("self-test")
     sim = sub.add_parser("simulate")
     sim.add_argument("port")
+    sim.add_argument("--baud", type=int, choices=(4800, 9600, 19200, 38400, 57600, 115200), default=115200)
+    sim.add_argument("--stop", type=float, choices=(1, 1.5, 2), default=1)
     a = p.parse_args()
     if a.mode == "self-test":
         self_test()
     else:
         try:
-            simulate(a.port)
+            simulate(a.port, a.baud, a.stop)
         except KeyboardInterrupt:
             pass
+
