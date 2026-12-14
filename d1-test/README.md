@@ -1,38 +1,36 @@
-# Zolee Sofar – D1 mini v3.0.0 asztali teszt (d1-test-v0.1.0)
+# Zolee Sofar – D1 mini v3.0.0, kétkéréses USB próba (d1-test-v0.2.0)
 
-**Kizárólag PC-s teszt, nem inverterre telepítendő!** Ez egy külön ESP8266 projekt, nem a végleges XIAO firmware. A v3.0.0 gyári CH340C USB–UART chipje és az ESP8266 UART0 portja közötti 9600 8N1 adatút szolgál a próbához. Az ESP8266 ROM induláskor 74880 baud diagnosztikai adatot küldhet, a CH340C DTR/RTS automatikus resetet is okozhat. Az inverter CH340C-kompatibilitása nem igazolt. Ne csatlakoztasd az inverterhez ezt az asztali buildet. A cél a kérés/válasz, Wi-Fi, Modbus TCP és Loxone olvasás előzetes próbája.
+Külön ESP8266 tesztprogram a D1 minihez; nem a végleges XIAO vagy az inverter firmware-e. A korábbi v0.1.0 PC-s Modbus TCP átjáró működését valódi D1 minivel és szintetikus PC válaszokkal már igazoltuk. Ez a v0.2.0 kizárólag két, a gyári loggeren rögzített FC03 olvasást engedélyez, egy webes indításra egyszer. Nem végez automatikus pollingot, nincs Modbus TCP szerver, FC06/FC16 vagy bármilyen regiszterírás. Újraindításkor tiltott, legalább 15 s bootidő és 5 s stabil Wi-Fi után kézzel indítható. A két kérés között 4 s szünet; kb. 12 s alatt eredmény, utána ismét tiltva, 10 s újrapróbálkozási szünet. Mindkét RTU-válasz külön látszik, az értékek nyers regiszterek. Hibás CRC, hibás hossz, timeout vagy Modbus kivétel nem tekinthető érvényes adatnak.
 
-## Első telepítés Windows PC-n
+## Frissítés a már beállított D1-en
 
-1. A D1 mini meglévő programja felülíródik. A panel kizárólag a PC USB-portjához csatlakozzon, normál adatkábel segítségével. Ellenőrizd az Eszközkezelőben a CH340 COM számát. A gyári XIAO firmware erre **nem jó**.
-2. A release ZIP kicsomagolása után nyiss PowerShellt abban a mappában. A korábban telepített Python használható. Ellenőrzés: `Get-FileHash .\d1-mini-test.bin -Algorithm SHA256` és hasonlítsd össze a ZIP SHA256SUMS.txt fájljával.
-3. Telepítsd a szükséges PC-s csomagokat: `python -m pip install esptool==4.8.1 pyserial==3.5`.
-4. A COM4-et módosítsd a tényleges COM számra. A portot más program ne használja:
-   ```powershell
-   python -m esptool --chip esp8266 --port COM4 write_flash --flash_mode dio 0x0 .\d1-mini-test.bin
-   ```
-   Ha a korábbi programból véletlenül megmaradt beállítás problémát okoz, csak a D1 mini meglévő adatairól készült mentés után és tudatosan alkalmazható a teljes D1 flash törlése (`python -m esptool --chip esp8266 --port COM4 erase_flash`, majd újratelepítés). Ez NEM a logger/inverter vagy a XIAO törlésére szolgál.
-5. Újraindítás után csatlakozz a `Zolee-D1-Test-...` Wi-Fi-hez: ideiglenes jelszó `ZoleeD1Setup`. Böngésző: http://192.168.4.1/ . Add meg a 2,4 GHz-es Wi-Fi SSID-t/jelszót, egy legalább 12 karakteres új admin jelszót, PC IPv4-címét (PowerShell `ipconfig`) és opcionálisan Loxone Miniserver IPv4-címét. A teszt /24 privát LAN-hoz van korlátozva; csak a két megadott kliens olvashat Modbus TCP-n. Sikeres csatlakozáskor ment és újraindul STA módban; AP kikapcsol. Az új IP-t az oldal jelzi, vagy a router DHCP klienslistájában találod. Ha a később mentett Wi-Fi megszűnik, nem indít szabad AP-t.
-6. Nyisd meg a D1 IP-jét a böngészőben (http, port 80). Felhasználó: `admin`, jelszó: a beállított saját jelszó. A HTTP Basic Auth és a Modbus TCP nem titkosított – csak megbízható elkülönített LAN-on, router WAN-tiltással. Ne továbbítsd a portokat az internetre.
+**A PC-hez csatlakoztatott D1 mini legyen az egyetlen eszköz a kábelen.** Zárd le a korábbi COM5 szimulátort (Ctrl+C). Töltsd le a v0.2.0 ZIP-et, csomagold egy külön könyvtárba, és abban nyiss PowerShellt. Ellenőrizd a `Get-FileHash .\d1-mini-test.bin -Algorithm SHA256` eredményt a kiadás ellenőrzőösszegével.
 
-## PC-s kommunikáció igazolása
-
-A D1 mindvégig a PC USB-portján marad. Nincs második tápegység vagy inverter. Indítsd el előbb a szimulátort az előbb megállapított COM porttal:
-
+A COM5-öt szükség esetén cseréld a tényleges COM számra:
 ```powershell
-python .\bench.py simulate COM4
+python -m esptool --chip esp8266 --port COM5 write_flash --flash_mode dio 0x0 .\d1-mini-test.bin
 ```
+A Wi-Fi és admin beállításokat megőrző EEPROM formátum és flash elrendezés változatlan. **Ne használj erase_flash parancsot.** Az esptool automatikusan reseteli a panelt. Előző beállítás esetén ugyanazt a helyi IP-t keresd (DHCP miatt változhat); a D1 webfelülete port 80. Az admin felhasználó `admin`, a saját, korábban megadott jelszóval. Új panelnél a `Zolee-D1-Test-...` AP, jelszó `ZoleeD1Setup`, http://192.168.4.1/ . A teszt magánhálózati /24-címre korlátozott, nincs WAN-kliens; ne továbbíts portot a WAN-ra.
 
-A PC-s szimulátor nem valódi mérés: minden regiszter értéke a saját címe, csak szabályos Unit 1 FC03/04 kérést válaszol meg, CRC-vel. A nyitásakor esetleg újraindul a D1, ezért várj a Wi-Fi visszatérésére. A weben nyomd meg a **PC-s próba engedélyezése** gombot (újraindítás vagy Wi-Fi kiesés után mindig újra), majd a 0x0440 és 0x1044 tesztgombot; a diagnosztika HEX TX/RX, siker- és hibaszámláló. Az első kérésnek pontosan `01 03 04 40 00 1D 85 27`, a másodiknak `01 03 10 44 00 13 40 D2` értéket kell mutatnia. A válaszok mesterségesek, nem inverteradatok.
+## Gyors asztali ellenőrzés
 
-Másik PowerShellben, a tényleges D1 IP-címmel (példa):
-
+A PC-re USB-n csatlakoztatva:
 ```powershell
-python .\bench.py tcp 192.168.2.123
+python .\bench.py simulate COM5
 ```
+Várd meg a Wi-Fi visszatérését, nyisd meg a D1 IP-jét, a **Mindkét regisztertartomány egyszeri olvasása** gombbal olvass. A PC szimulátor mesterséges értékeket ad, nem valós inverteradatot. A két kérés pontosan:
+- 0x0440, 29 regiszter: `01 03 04 40 00 1D 85 27`;
+- 0x1044, 19 regiszter: `01 03 10 44 00 13 40 D2`.
 
-Ez a Wi-Fi Modbus TCP kliensnek teljes körben ellenőrzi a két ismert olvasást. A Loxone számára TCP 13031, unit 1, FC03/04, 0-alapú címek. A firmware FC06/FC16 és minden más író funkciót elutasít; nincs SOC vezérlés, nincs OTA, nincs OLED igény vagy automatikus polling ebben az ideiglenes tesztben. Az ESP8266 boot-ROM naplója miatt az USB-UART kapcsolaton induláskor megjelenhetnek nem Modbus bájtok. PC-s teszt eredménye nem igazolja az inverter USB host kompatibilitását; a valós inverterrel a célhardveren folytatjuk.
+Mindkét eredmény `CRC OK`, `modbus_error: 0` és a teljes 29 illetve 19 regiszter esetén az új alkalmazás olvasási része igazolt. A v0.1.0 `bench.py tcp` parancs ebben a v0.2.0 buildben szándékosan nem működik: nincs élő TCP átjáró, hogy más kliens se küldhessen kéretlen kéréseket az inverter felé.
 
-## Fordítás és ellenőrzés
+## Kísérleti inverterpróba – előfeltételek
 
-`pio run -d d1-test -e d1_mini_test` a repo gyökeréből. A dedikált Action és előzetes release csak a D1 tesztbuildet csomagolja; a XIAO kiadás nem módosul. `python d1-test/bench.py self-test` szintetikus protokoll ellenőrzés. A megvalósítás a közös CRC/RTU/MBAP feldolgozást használja, de önálló ESP8266 alkalmazás.
+- A D1 mini PC-s próbája nem bizonyítja az inverter USB host kompatibilitását. A CH340C eltér a gyári CH343-tól. Az alkalmazás nem látja a CH340C USB enumerációját. A ROM induláskori UART logot nem lehet alkalmazásból letiltani, és a DTR/RTS resetelhet. Nincs garancia a kompatibilitásra.
+- A gyártó USB-portjának 5 V-os tápellátását és terhelhetőségét az eszköz áramfelvételéhez ellenőrizni kell; ezt a program nem méri. Ha nem igazolt a tápellátás vagy nincs megfelelő száraz, szigetelt elhelyezés, ne csatlakoztasd a próbaeszközt. Ne nyisd fel az invertert, tartsd be a gyártó csatlakoztatási és leállítási előírásait. Ne legyen PC-, külső táp- vagy más párhuzamos USB/GPIO-táp csatlakoztatva.
+- Csak szabványos, sértetlen USB-A–micro-USB adatkábelt használj, száraz környezetben, mechanikailag tehermentesített, elektromosan szigetelt panellel. A panel nem időjárásálló. Ha rendellenes működés, inverterhiba vagy instabil táp jelentkezik, ne ismételd meg a próbát; a gyártói eljárás szerint állítsd vissza a gyári loggert.
+- Ellenőrzött csatlakoztatás után a D1 automatikusan a mentett Wi-Fi hálózatra csatlakozik, **az alkalmazás nem küld Modbus-kérést**, amíg a weben kifejezetten el nem indítod. Ellenőrizd a webes állapotot és az üzemidőt. Azután a kétkéréses gombbal indíts próbaolvasást, az eredményt másold ki. Ha nincs válasz, ez nem bizonyítja, hogy az inverter nem támogatja a Modbus RTU-t: lehet USB-driver/host, táp vagy adatátviteli probléma. Ha érvényes Modbus kivétel jön, az már a kommunikáció jele, de nem sikeres regiszterolvasás.
+
+## Fordítás és teszt
+
+`pio run -d d1-test -e d1_mini_test`. Natív teszt: `g++ -std=c++17 -Wall -Wextra -Werror -pedantic d1-test/probe_policy_test.cpp -o /tmp/probe-policy && /tmp/probe-policy`; a kizárólagos cím, funkció és darabszám engedélylista, valamint mindkét gyári kérés CRC-je tesztelt. A GitHub Actions külön D1 előzetes release-t publikál SHA-256 ellenőrzőösszeggel. A XIAO kiadás nem módosul.

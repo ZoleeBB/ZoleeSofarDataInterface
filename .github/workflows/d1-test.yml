@@ -1,4 +1,4 @@
-name: D1 mini bench firmware
+name: D1 mini test firmware
 on:
   push:
     branches: [main]
@@ -21,6 +21,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python d1-test/bench.py self-test
+      - run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic d1-test/probe_policy_test.cpp -o /tmp/probe-policy && /tmp/probe-policy
       - run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude tests/native.cpp -o /tmp/native && /tmp/native
       - run: pip install platformio==6.1.18
       - run: pio run -d d1-test -e d1_mini_test
@@ -69,4 +70,4 @@ jobs:
             echo "Existing release not overwritten: $tag"
             exit 0
           fi
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "D1 mini PC bench test $tag" --notes "Temporary ESP8266 D1 mini v3.0.0 PC-only tester, not the XIAO or inverter firmware. Download the ZIP for the binary, Windows instructions, and synthetic PC RTU simulator. Read-only; no inverter host compatibility claimed."
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "D1 mini USB read-only probe $tag" --notes "Temporary ESP8266 D1 mini v3.0.0 two-request USB read-only probe, not the XIAO or inverter firmware. Manual web-triggered FC03 reads only; no Modbus TCP gateway and no register writes. The ZIP contains the binary, instructions, and synthetic PC RTU simulator. Electrical supply and inverter USB host compatibility are not validated."

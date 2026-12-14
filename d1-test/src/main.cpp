@@ -1,18 +1,18 @@
-// Temporary PC-bench-only CH340C/UART test. No production XIAO code or inverter writes.
+// Temporary manually armed two-request CH340C/UART field probe. No register writes or TCP gateway.
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <EEPROM.h>
 #include "../../include/protocol.h"
 #include "../../include/rtu_rx.h"
+#include "probe_policy.h"
 #include <cstddef>
 #include <cstring>
 
 namespace {
 constexpr uint8_t UNIT=1;
-constexpr uint16_t PORT=13031;
 constexpr uint32_t MAGIC=0x5a443101;
-constexpr char VERSION[]="d1-test-v0.1.0";
+constexpr char VERSION[]="d1-test-v0.2.0";
 struct Config {
  uint32_t magic;
  char ssid[33],pass[65],admin[65],allowed[16],loxone[16];
@@ -20,11 +20,12 @@ struct Config {
 };
 Config cfg{};
 ESP8266WebServer web(80);
-WiFiServer tcp(PORT);
 bool setupMode=false,online=false,armed=false,restarting=false;
-uint32_t rebootAt=0,lastRetry=0,lastTx=0,okCount=0,errorCount=0;
+uint32_t rebootAt=0,lastRetry=0,lastTx=0,okCount=0,errorCount=0,onlineSince=0,lastProbe=0;
+bool hasProbed=false,lastSent=false;
+uint32_t dropped=0;
+String lastPair="null";
 String lastResult="Not tested",lastRequest="-",lastResponse="-";
-IPAddress client1,client2;
 
 bool privateIP(IPAddress a){return a[0]==10||(a[0]==172&&a[1]>=16&&a[1]<=31)||(a[0]==192&&a[1]==168);}
 bool parseIP(const char* s,IPAddress& a){return a.fromString(s)&&privateIP(a)&&a[3]!=0&&a[3]!=255&&a.toString()==String(s);}
@@ -56,14 +57,15 @@ String hex(const uint8_t* b,size_t n){
 }
 z::Error fail(z::Error e,const char* why){++errorCount;lastResult=why;return e;}
 z::Error readRegs(uint8_t fc,uint16_t start,uint16_t count,uint16_t* out){
- if(!online||!armed||restarting)return z::Error::Path;
- // Independent guard at the only Serial.write call. All writes are absent.
- if((fc!=3&&fc!=4)||count==0||count>125||uint32_t(start)+count>65536)return z::Error::Value;
+ lastRequest=lastResponse="-";lastResult="Not sent";lastSent=false;dropped=0;
+ if(!online||WiFi.status()!=WL_CONNECTED||!armed||restarting)return z::Error::Path;
+ // Independent exact allowlist at the only Serial.write call.
+ if(!fieldReadAllowed(fc,start,count))return z::Error::Value;
  while(uint32_t(millis()-lastTx)<40)delay(1);
  uint32_t began=millis(),quiet=began;
  while(uint32_t(millis()-quiet)<40){
   while(Serial.available()){
-   Serial.read();quiet=millis();
+   Serial.read();++dropped;quiet=millis();
    if(uint32_t(quiet-began)>250)return fail(z::Error::Timeout,"No quiet RX");
   }
   if(uint32_t(millis()-began)>250)return fail(z::Error::Timeout,"No quiet RX");
@@ -72,8 +74,9 @@ z::Error readRegs(uint8_t fc,uint16_t start,uint16_t count,uint16_t* out){
  uint8_t q[8],r[256];
  z::readFrame(q,UNIT,fc,start,count);
  lastRequest=hex(q,sizeof q);lastResponse="-";
+ if(WiFi.status()!=WL_CONNECTED)return fail(z::Error::Path,"Wi-Fi lost; not sent");
  if(Serial.write(q,sizeof q)!=sizeof q){lastTx=millis();return fail(z::Error::Failure,"UART TX failed");}
- Serial.flush();
+ lastSent=true;Serial.flush();
  z::RtuRx frame(r,UNIT,fc,count);
  began=quiet=millis();
  bool settled=false;
@@ -92,19 +95,31 @@ z::Error readRegs(uint8_t fc,uint16_t start,uint16_t count,uint16_t* out){
  uint8_t ex=z::exception(r,frame.n,UNIT,fc);
  return fail(ex?static_cast<z::Error>(ex):z::Error::Failure,"RTU exception");
 }
-const char SETUP[] PROGMEM=R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Zolee D1 test setup</title><style>body{font:16px system-ui;max-width:560px;margin:2em auto;padding:16px}label{display:block;margin:12px 0}input{display:block;width:95%;padding:8px}button{padding:10px}</style><h1>Zolee D1 mini – teszt</h1><p>Csak PC-s asztali próba; az inverter ne legyen csatlakoztatva. A teszt AP ideiglenes.</p><form method=post action=/setup><label>Otthoni 2,4 GHz-es Wi-Fi SSID<input name=ssid required maxlength=32></label><label>Wi-Fi jelszó<input name=pass type=password maxlength=64></label><label>Admin jelszó (legalább 12 karakter)<input name=admin type=password required minlength=12 maxlength=64></label><label>PC IPv4-címe (Modbus engedélylista, kötelező)<input name=client required maxlength=15 placeholder="192.168.2.10"></label><label>Loxone IPv4-címe (opcionális)<input name=loxone maxlength=15></label><button>Mentés és csatlakozás</button></form>)HTML";
-const char HOME[] PROGMEM=R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Zolee D1 bench</title><style>body{font:16px system-ui;max-width:680px;margin:2em auto;padding:16px}button{margin:4px;padding:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eee;color:#222;padding:12px}</style><h1>Zolee D1 mini – olvasási próba</h1><p>USB kábellel a PC-re csatlakoztatva; indítsd el a COM-port szimulátort. Minden újraindításkor tiltva. Semmilyen regiszterírás nincs.</p><button onclick="post('/arm?confirm=PC-ONLY')">PC-s próba engedélyezése</button><button onclick="post('/disarm')">Olvasás leállítása</button><p><button onclick="get('/probe/0440')">0x0440 – 29 regiszter</button><button onclick="get('/probe/1044')">0x1044 – 19 regiszter</button><button onclick="get('/status')">Állapot</button></p><pre id=out>—</pre><script>async function req(p,m){try{let r=await fetch(p,{method:m,cache:'no-store'});document.getElementById('out').textContent=await r.text()}catch(e){document.getElementById('out').textContent=e}}function post(p){req(p,'POST')}function get(p){req(p,'GET')}get('/status')</script>)HTML";
+const char SETUP[] PROGMEM=R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Zolee D1 test setup</title><style>body{font:16px system-ui;max-width:560px;margin:2em auto;padding:16px}label{display:block;margin:12px 0}input{display:block;width:95%;padding:8px}button{padding:10px}</style><h1>Zolee D1 mini – teszt</h1><p>Kísérleti, kézi, kétkéréses USB-UART olvasási próba. Először PC-n teszteld. A teszt AP ideiglenes.</p><form method=post action=/setup><label>Otthoni 2,4 GHz-es Wi-Fi SSID<input name=ssid required maxlength=32></label><label>Wi-Fi jelszó<input name=pass type=password maxlength=64></label><label>Admin jelszó (legalább 12 karakter)<input name=admin type=password required minlength=12 maxlength=64></label><label>PC IPv4-címe (Modbus engedélylista, kötelező)<input name=client required maxlength=15 placeholder="192.168.2.10"></label><label>Loxone IPv4-címe (opcionális)<input name=loxone maxlength=15></label><button>Mentés és csatlakozás</button></form>)HTML";
+const char HOME[] PROGMEM=R"HTML(<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Zolee D1 inverter teszt</title><style>body{font:16px system-ui;max-width:780px;margin:2em auto;padding:16px;color:#18212b}button{margin:4px;padding:12px;border:1px solid #bbb;border-radius:6px;cursor:pointer}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eee;color:#222;padding:12px}#run{background:#176541;color:white}</style><h1>Zolee D1 mini – USB olvasási próba</h1><p>Alapállapotban nincs adatküldés. Egyetlen indítás pontosan két FC03 olvasást próbál (0x0440 / 29 és 0x1044 / 19), majd automatikusan letiltja a küldést. Nincs Modbus TCP továbbítás, polling vagy regiszterírás. A firmware nem tudja igazolni az USB host enumerációját vagy a táp terhelhetőségét.</p><p>Csak ellenőrzött tápellátás és gyártói csatlakoztatási feltételek mellett próbáld; soha ne tápláld egyidejűleg PC-ről és inverterről. Asztalon a PC-s szimulátorral is használható.</p><button id=run onclick="run()">Mindkét regisztertartomány egyszeri olvasása</button><button onclick="read()">Állapot / utolsó eredmény</button><pre id=out>—</pre><script>const runBtn=document.getElementById('run'),o=document.getElementById('out');async function req(p,m){runBtn.disabled=true;try{let r=await fetch(p,{method:m,headers:{'X-Zolee-Probe':'two-reads'},cache:'no-store'});let t=await r.text();try{o.textContent=JSON.stringify(JSON.parse(t),null,2)}catch(e){o.textContent=t}}catch(e){o.textContent=e}finally{runBtn.disabled=false}}function read(){req('/status','GET')}function run(){if(confirm('Ellenőrzött tápellátás, megfelelő USB-kapcsolat? Két olvasás indul.')){o.textContent='Olvasás folyamatban (legfeljebb kb. 12 másodperc)...';req('/probe/all','POST')}}read()</script>)HTML";
+bool ready(){return online&&WiFi.status()==WL_CONNECTED&&!restarting&&!armed&&uint32_t(millis()-onlineSince)>=5000&&millis()>=15000&&(!hasProbed||uint32_t(millis()-lastProbe)>=10000);}
 String status(){
- return String("{\"version\":\"")+VERSION+"\",\"ip\":\""+WiFi.localIP().toString()+"\",\"armed\":"+(armed?"true":"false")+",\"ok\":"+okCount+",\"errors\":"+errorCount+",\"result\":\""+lastResult+"\",\"tx\":\""+lastRequest+"\",\"rx\":\""+lastResponse+"\"}";
+ return String("{\"version\":\"")+VERSION+"\",\"ip\":\""+WiFi.localIP().toString()+"\",\"uptime_s\":"+String(millis()/1000)+",\"rssi_dbm\":"+String(WiFi.RSSI())+",\"ready\":"+(ready()?"true":"false")+",\"armed\":"+(armed?"true":"false")+",\"ok\":"+okCount+",\"errors\":"+errorCount+",\"last_pair\":"+lastPair+"}";
 }
-void probe(uint16_t start,uint16_t count){
- if(!admin())return;
- uint16_t v[29];
- auto e=readRegs(3,start,count,v);
- if(e!=z::Error::OK){web.send(503,"application/json",status());return;}
- String s="{\"start\":"+String(start)+",\"registers\":[";
- for(uint16_t i=0;i<count;i++){if(i)s+=",";s+=String(v[i]);}s+="],\"diagnostics\":"+status()+"}";
- web.send(200,"application/json",s);
+String oneProbe(uint16_t start,uint16_t count){
+ uint16_t v[29]{};uint32_t began=millis();auto e=readRegs(3,start,count,v);
+ String s="{\"start\":"+String(start)+",\"count\":"+String(count)+",\"sent\":"+(lastSent?"true":"false")+",\"modbus_error\":"+String(uint8_t(e))+",\"result\":\""+lastResult+"\",\"tx\":\""+lastRequest+"\",\"rx\":\""+lastResponse+"\",\"discarded_rx_bytes\":"+String(dropped)+",\"elapsed_ms\":"+String(uint32_t(millis()-began))+",\"registers\":";
+ if(e!=z::Error::OK)return s+"null}";
+ s+="[";for(uint16_t i=0;i<count;i++){if(i)s+=",";s+=String(v[i]);}return s+"]}";
+}
+void probeBoth(){
+ if(setupMode){web.send(403);return;}if(!admin())return;
+ // Browser cross-origin forms cannot add this header; no CORS permission.
+ if(web.header("X-Zolee-Probe")!="two-reads"){web.send(403,"text/plain","Explicit probe required");return;}
+ if(!ready()){web.send(409,"application/json",status());return;}
+ armed=true;
+ String first=oneProbe(0x0440,29);
+ // Match the observed logger's slower cadence and avoid a stale first reply.
+ delay(4000);
+ String second=oneProbe(0x1044,19);
+ armed=false;hasProbed=true;lastProbe=millis();
+ lastPair="["+first+","+second+"]";
+ web.send(200,"application/json",status());
 }
 void setupWeb(){
  web.on("/",HTTP_GET,[]{if(setupMode){if(!setupClient()){web.send(403);return;}web.send_P(200,"text/html",SETUP);}else if(admin())web.send_P(200,"text/html",HOME);});
@@ -124,48 +139,16 @@ void setupWeb(){
   online=false;restarting=true;rebootAt=millis()+2000;
  });
  web.on("/status",HTTP_GET,[]{if(!setupMode&&admin())web.send(200,"application/json",status());else if(setupMode)web.send(403);});
- web.on("/arm",HTTP_POST,[]{if(setupMode){web.send(403);return;}if(!admin())return;if(web.arg("confirm")!="PC-ONLY"){web.send(400);return;}armed=true;web.send(200,"application/json",status());});
- web.on("/disarm",HTTP_POST,[]{if(setupMode){web.send(403);return;}if(!admin())return;armed=false;web.send(200,"application/json",status());});
- web.on("/probe/0440",HTTP_GET,[]{if(setupMode)web.send(403);else probe(0x0440,29);});
- web.on("/probe/1044",HTTP_GET,[]{if(setupMode)web.send(403);else probe(0x1044,19);});
+ web.collectHeaders("X-Zolee-Probe");
+ web.on("/probe/all",HTTP_POST,[]{probeBoth();});
  web.onNotFound([]{web.send(404);});
  web.begin();
-}
-struct Client {WiFiClient conn;uint8_t b[260];size_t n=0;uint32_t start=0,last=0;};
-Client clients[2];
-void reset(Client& c){c.conn.stop();c.n=0;c.start=c.last=0;}
-void serve(Client& c,size_t n){
- z::Request r{};uint8_t out[260];uint16_t values[125];
- auto err=z::parse(c.b,n,r,UNIT);
- if(err==z::Error::OK)err=readRegs(r.fc,r.start,r.count,values);
- z::put(out,r.tid);z::put(out+2,0);out[6]=r.unit;size_t len;
- if(err!=z::Error::OK){z::put(out+4,3);out[7]=r.fc|0x80;out[8]=uint8_t(err);len=9;}
- else {z::put(out+4,3+2*r.count);out[7]=r.fc;out[8]=2*r.count;for(size_t i=0;i<r.count;i++)z::put(out+9+2*i,values[i]);len=9+2*r.count;}
- if(c.conn.write(out,len)!=len)reset(c);
-}
-void pollTCP(){
- WiFiClient in=tcp.accept();
- if(in){bool accepted=false;if(lan(in.remoteIP())&&(in.remoteIP()==client1||in.remoteIP()==client2)){
-   for(auto& c:clients)if(!c.conn||!c.conn.connected()){reset(c);c.conn=in;c.conn.setNoDelay(true);c.last=millis();accepted=true;break;}
-  }if(!accepted)in.stop();}
- for(auto& c:clients){
-  if(!c.conn||!c.conn.connected()){reset(c);continue;}
-  uint32_t now=millis();
-  if(uint32_t(now-c.last)>30000||(c.n&&uint32_t(now-c.start)>2000)){reset(c);continue;}
-  while(c.conn.available()&&c.n<sizeof c.b){
-   if(!c.n)c.start=millis();
-   int x=c.conn.read();if(x<0)break;c.b[c.n++]=uint8_t(x);c.last=millis();
-   if(c.n>=6){size_t len=z::be(c.b+4);if(z::be(c.b+2)!=0||len<2||len>254){reset(c);break;}
-    if(c.n==len+6){serve(c,c.n);c.n=0;c.last=millis();break;}}
-  }
- }
 }
 }
 void setup(){
  Serial.setRxBufferSize(512);Serial.begin(9600,SERIAL_8N1);Serial.setDebugOutput(false);
  WiFi.persistent(false);EEPROM.begin(512);EEPROM.get(0,cfg);
  if(configValid(cfg)){
-  parseIP(cfg.allowed,client1);if(*cfg.loxone)parseIP(cfg.loxone,client2);
   WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);WiFi.begin(cfg.ssid,cfg.pass);
  }else{
   setupMode=true;WiFi.mode(WIFI_AP);
@@ -179,9 +162,9 @@ void loop(){
  if(restarting&&int32_t(millis()-rebootAt)>=0){ESP.restart();return;}
  if(setupMode){web.handleClient();delay(2);return;}
  bool connected=WiFi.status()==WL_CONNECTED&&privateIP(WiFi.localIP())&&WiFi.subnetMask()==IPAddress(255,255,255,0);
- if(connected&&!online){online=true;tcp.begin();}
- if(!connected&&online){armed=false;online=false;for(auto&c:clients)reset(c);tcp.stop();}
+ if(connected&&!online){online=true;onlineSince=millis();}
+ if(!connected&&online){armed=false;online=false;}
  if(!connected&&uint32_t(millis()-lastRetry)>15000){lastRetry=millis();WiFi.reconnect();}
- if(online){web.handleClient();pollTCP();}
+ if(online)web.handleClient();
  delay(2);
 }
