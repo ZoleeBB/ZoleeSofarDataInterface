@@ -152,3 +152,7 @@ Az OLED VCC alapértelmezésben a XIAO 3V3 kivezetése: a modul 3,3–5 V tápta
 - [Seeed XIAO ESP32-S3 V1.3 kapcsolási rajz](https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32S3/res/XIAO_ESP32S3_V1.3_SCH_260115.pdf) – USB soros 22 Ω ellenállások és adatpontok.
 - [WCH CH343 Linux driver](https://github.com/WCHSoftGroup/ch343ser_linux) – gyári USB–UART illesztő, CDC-ACM kompatibilitás.
 - Saját Zolee Sofar Battery Control v0.1.8: a helyi forrás és korábbi igazolt próbák, különösen a V120005 G3 + ID 0 profil. Nem másoltunk külső projekt forráskódját; a firmware saját megvalósítás. Harmadik fél függőségei saját licenceiket megtartják. A projekt végleges licencét a tulajdonos választja ki.
+
+## Ideiglenes D1 mini asztali teszt
+
+A [D1 mini v3.0.0 próbaverzió](d1-test/README.md) külön ESP8266 projekt: CH340C USB–UART, csak PC-s olvasási próba és helyi Modbus TCP. Nem telepíthető a XIAO-ra vagy a SOFAR inverterre. Kész külön GitHub előzetes kiadása a [Releases](https://github.com/ZoleeBB/ZoleeSofarDataInterface/releases) oldalon kereshető; a végleges XIAO firmware változatlan.
