@@ -47,3 +47,10 @@
 - A D1 mini próba alatt a felhasználó **ID145 USBFault** hibát észlelt. A SOFAR HYD 5–20KTL-3PH kézikönyve ezt USB hibaként azonosítja (gyári dokumentum: https://downloads.sofarsolar.eu/wp-content/uploads/sofar/Manuals/EN/_Achive/HYD%205-20KTL-3PH_User%20Manual_2023-11-03_V10.0_en-EU.pdf#page=110).
 - A gyári LSW3 visszahelyezése után az ID145 eltűnt, a Wi-Fi ikon újra megjelent, a logger működik (felhasználói visszaigazolás). Ez a teljes helyreállás megfigyelése, nem fizikai USB diagnózis. A CH340C próbát nem ismételjük meg.
 - A felhasználó megrendelte a HESTORE CH343P-TYPE-C modult (100.478.53). A következő USB host próba előtt PC-n összevetjük a gyári LSW3 1A86:55D3 azonosítóját és a CH343P tényleges VID/PID/class értékeit, valamint a modul UART 3,3 V logikai szintjét és tápellátását. A XIAO natív CDC marad PC-n tesztelhető; az ID145 miatt további helyszíni próba csak alapos előzetes kompatibilitási és villamos ellenőrzés után javasolt.
+
+## v0.4.0-dev – CH343P + UART1
+
+- A gyári logger USB chipcsaládjához közelebb álló külső CH343P modul, 9600 8N1 hardveres UART1 D0/GPIO1 TX és D1/GPIO2 RX. A XIAO USB-C szervizport elkülönül. A CH343P USB host állapota a két UART vezetéken nem megfigyelhető.
+- Első próba: csak kézzel, hitelesített POST; két rögzített FC03 kérés, egyszer-egyszer, 4 s szünet. A teljes CRC-ellenőrzött válasz és külön beüzemelési jóváhagyás szükséges az általános olvasáshoz. A korábbi engedély migrációkor törlődik. Minden írás fordításkor tiltott.
+- Natív link-policy tesztek és PC-s szintetikus válasz teszt; a XIAO fordítást a CI ellenőrzi. A szimulátor nem az inverter; az EEPROM, VID/PID, leírók, 3,3 V VIO, tápáram, valós USB host/Modbus válaszok és a kész CH343P modul mechanikai illeszkedése még nem validált.
+- USBPcap felvétel a gyári logger és az új CH343P PC-s csatlakozásáról az összehasonlításhoz. Az inverter-specifikus vezérlőkérésekhez külön buszanalizátor kell.

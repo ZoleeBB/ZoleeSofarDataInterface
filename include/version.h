@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-constexpr uint32_t FW_BUILD=300;
-constexpr const char* FW_VERSION="0.3.0-dev";
-// First native USB release: writes are deliberately disabled until physical validation.
-constexpr bool USB_WRITE_TESTED=false;
+constexpr uint32_t FW_BUILD=400;
+constexpr const char* FW_VERSION="0.4.0-dev";
+// CH343P UART1 compatibility test: writes deliberately disabled until physical validation.
+constexpr bool RTU_WRITE_TESTED=false;

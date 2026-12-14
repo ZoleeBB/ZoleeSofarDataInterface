@@ -11,6 +11,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python tools/ch343_probe.py self-test
       - run: pip install platformio==6.1.18
       - run: pio run -e xiao_esp32s3
       - uses: actions/upload-artifact@v4

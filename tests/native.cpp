@@ -1,6 +1,7 @@
 #include "protocol.h"
 #include "rtu_rx.h"
 #include "version.h"
+#include "link_policy.h"
 #include "soc.h"
 #include <cassert>
 #include <iostream>
@@ -40,7 +41,12 @@ int main(){
  {RtuRx a(rx,1,3,125);a.push(1);a.push(4);assert(a.invalid);}
  {RtuRx a(rx,1,3,125);response[254]^=1;for(auto b:response)a.push(b);assert(a.complete()&&!a.valid());response[254]^=1;}
  {uint8_t ex[]={1,0x83,2,0,0};appendCrc(ex,3);RtuRx a(rx,1,3,29);for(auto b:ex)a.push(b);assert(a.valid()&&exception(rx,a.n,1,3)==2);}
- static_assert(!USB_WRITE_TESTED,"Initial USB test release must not write");
+ static_assert(!RTU_WRITE_TESTED,"Initial CH343P test release must not write");
+ assert(knownProbe(3,0x0440,29)&&knownProbe(3,0x1044,19));
+ assert(!readAllowed(false,false,3,0x0440,29)&&readAllowed(false,true,3,0x0440,29)&&readAllowed(false,true,3,0x1044,19));
+ assert(!readAllowed(false,true,3,0x0440,28)&&!readAllowed(true,true,4,0x0440,29));
+ assert(readAllowed(true,false,4,0x042C,6)&&!readAllowed(true,false,16,0x1044,19));
+ assert(!readAllowed(true,false,3,0xffff,2));
  int v;assert(socText("30",v)&&v==30&&!socText("9",v)&&!socText("100",v)&&!socText("30.0",v));
  Block expected,cmd;auto base=original();assert(target(base,0,30,expected,cmd)&&expected[DI]==70&&cmd[CI]==1);
  assert(!target(base,1,30,expected,cmd));assert(!target(base,0,9,expected,cmd));

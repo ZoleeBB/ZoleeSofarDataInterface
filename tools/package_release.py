@@ -52,7 +52,7 @@ def main():
     shutil.copyfile(files["firmware.bin"], ota)
     instructions = f"""Zolee Sofar Data Interface {tag} (build {build})
 Commit: {args.commit}
-XIAO ESP32-S3, 8 MB, USB CDC; keep inverter disconnected during installation.
+XIAO ESP32-S3, 8 MB, CH343P UART1; keep inverter disconnected during installation.
 FIRST INSTALL ONLY. This writes the partition table and initializes OTA data.
 For already configured devices use the separate OTA .bin, not this ZIP.
 Extract all files, verify their SHA256, install Python esptool (pip install esptool==4.8.1).
@@ -61,11 +61,14 @@ Find the new COM port; replace COMx below (Linux/macOS: /dev/tty...).
 python -m esptool --chip esp32s3 --port COMx write_flash 0x0 bootloader.bin 0x8000 partitions.bin 0xe000 boot_app0.bin 0x10000 firmware.bin
 Reset after flashing. Do not attach the PC and inverter at the same time.
 Do not install this firmware on the inverter itself, only the XIAO.
+After verified wiring, PC-only test: pip install pyserial; python ch343_probe.py simulate COMx.
+Use the manual two-request web probe; do not enable commissioning on synthetic values.
 """
     with zipfile.ZipFile(first, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for name, p in files.items():
             z.write(p, name)
         z.write(ROOT / "partitions.csv", "partitions.csv")
+        z.write(ROOT / "tools/ch343_probe.py", "ch343_probe.py")
         z.writestr("FLASH.txt", instructions)
         z.writestr("SHA256SUMS.txt", "".join(f"{digest(p)}  {name}\n" for name, p in files.items()))
     sums = out / "SHA256SUMS.txt"

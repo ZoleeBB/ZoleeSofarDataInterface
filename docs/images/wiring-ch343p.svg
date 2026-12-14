@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600" viewBox="0 0 1000 600">
+  <title>CH343P + XIAO ESP32-S3 + SSD1306 bekötési terv</title>
+  <rect width="1000" height="600" fill="#fafbfc"/>
+  <g font-family="Arial, sans-serif" fill="#182532">
+    <text x="32" y="34" font-size="24" font-weight="bold">Zolee Sofar Data Interface — CH343P / UART1</text>
+    <text x="32" y="59" font-size="14">Egyetlen ellenőrzött tápforrás · 9600 8N1 · 3,3 V UART</text>
+    <g fill="#e1e9f2" stroke="#7992af" stroke-width="2">
+      <rect x="30" y="105" width="150" height="132" rx="9"/>
+      <rect x="240" y="105" width="225" height="263" rx="9"/>
+      <rect x="580" y="105" width="232" height="365" rx="9"/>
+      <rect x="850" y="245" width="120" height="208" rx="9"/>
+    </g>
+    <g font-size="17" font-weight="bold">
+      <text x="43" y="131">SOFAR USB-A</text>
+      <text x="255" y="131">CH343P USB–UART</text>
+      <text x="596" y="131">XIAO ESP32-S3</text>
+      <text x="861" y="269">OLED</text>
+    </g>
+    <g font-size="14">
+      <text x="43" y="157">USB host + VBUS</text>
+      <text x="43" y="195">USB-A → USB-C</text>
+      <text x="255" y="157">USB-C eszközport</text>
+      <text x="255" y="187">VIO jumper: 3,3 V</text>
+      <text x="420" y="224">TX</text><text x="420" y="254">RX</text><text x="411" y="284">GND</text>
+      <text x="255" y="329">RTS / DTR: nincs bekötve</text>
+      <text x="255" y="349">3V3: nem XIAO táp</text>
+      <text x="596" y="162">USB-C: csak szerviz</text>
+      <text x="596" y="224">D1 / GPIO2 RX</text>
+      <text x="596" y="254">D0 / GPIO1 TX</text>
+      <text x="596" y="284">GND</text>
+      <text x="596" y="430">5V</text>
+      <text x="754" y="314">D4 SDA</text>
+      <text x="754" y="344">D5 SCL</text>
+      <text x="765" y="374">3V3</text>
+      <text x="765" y="404">GND</text>
+      <text x="865" y="314">SDA</text>
+      <text x="865" y="344">SCL</text>
+      <text x="865" y="374">VCC</text>
+      <text x="865" y="404">GND</text>
+      <text x="861" y="433">SSD1306 I²C</text>
+    </g>
+    <g stroke-width="4" fill="none" stroke-linecap="round">
+      <path d="M180 190 H240" stroke="#617185"/>
+      <path d="M465 220 H580" stroke="#127d60"/>
+      <path d="M465 250 H580" stroke="#1364bf"/>
+      <path d="M465 280 H580" stroke="#222"/>
+      <path d="M812 310 H850" stroke="#127d60"/>
+      <path d="M812 340 H850" stroke="#1364bf"/>
+      <path d="M812 370 H850" stroke="#e68a13"/>
+      <path d="M812 400 H850" stroke="#222"/>
+      <path d="M210 190 V424 H399 M447 424 H580" stroke="#c03232" stroke-dasharray="7 5"/>
+    </g>
+    <circle cx="210" cy="190" r="5" fill="#c03232"/>
+    <path d="M399 412 L423 424 L399 436 Z M425 411 V437 M425 424 H447" stroke="#c03232" fill="#c03232" stroke-width="2"/>
+    <text x="242" y="405" font-size="13" fill="#a52a2a">Ellenőrzött VBUS leágazás</text>
+    <text x="375" y="455" font-size="13" fill="#a52a2a">Schottky: A → K</text>
+    <g font-size="14">
+      <rect x="30" y="491" width="940" height="83" rx="7" fill="#fff3db"/>
+      <text x="45" y="514" font-weight="bold">Prototípus — csatlakoztatás előtt ellenőrizd a VIO szintet és az 5 V táp terhelhetőségét.</text>
+      <text x="45" y="536">A piros szaggatott vonal külön VBUS ágat jelöl, nem USB adatvezetéket. Közös GND.</text>
+      <text x="45" y="558">A PC-s XIAO szervizkábel és az inverter tápja soha ne legyen egyszerre csatlakoztatva.</text>
+    </g>
+  </g>
+</svg>
