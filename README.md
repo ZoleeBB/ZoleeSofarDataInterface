@@ -83,6 +83,8 @@ A [Seeed táp- és lábkiosztási útmutatója](https://wiki.seeedstudio.com/xia
 
 ### USB-azonosítás – még az inverteres próba előtt
 
+[**Részletes Windows útmutató: USBTreeView, Wireshark/USBPcap, passzív COM olvasás**](docs/usb-capture-hu.md)
+
 1. A gyári logger PC-n (invertertől leválasztva): `Get-PnpDevice -Class Ports | Format-List FriendlyName,InstanceId,Status`. Korábban 1A86:55D3 volt a gyári eszköz.
 2. Ugyanez a CH343P panelen, önmagában. Hasonlítsuk össze a VID/PID-t, az interfészosztályt és USB leírókat. Wireshark + [USBPcap](https://desowin.org/usbpcap/) segítségével a csatlakoztatás előtt indítsunk felvételt a megfelelő USB root hubon, majd csatlakoztassuk az eszközt; a két felvételt hasonlítsuk össze (eszköz-, konfiguráció-, interfész- és endpoint leírók, stringek, vezérlőkérések). Csak a cél-USB eszköz forgalmát osszuk meg; más USB eszközök adatait ne.
 3. Ez a PC mint USB host viselkedését mutatja, nem az inverterét. Az inverter-specifikus USB inicializációhoz hardveres USB protokollanalizátor szükséges. Egyedi UART kézfogást még nem igazoltunk. Az új FW a kézi próba előtt passzívan gyűjti a beérkező UART bájtokat (első 256 bájt, teljes darabszám és időpontok az /api/status JSON-ban, startup_rx_* mezők). Ez a saját modulnak küldött UART adat, nem a gyári logger USB forgalma; az USB vezérlőkérések itt nem látszanak. A CH343P EEPROM beállítása konfigurálható, de sem a gyári logger, sem az új modul azonosítóit ne módosítsuk az összehasonlítás előtt.
