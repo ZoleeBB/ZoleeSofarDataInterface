@@ -27,3 +27,10 @@
 - Natív tesztek: két rögzített kérés pontos CRC-je, USB-n fragmentált 255 bájtos válasz, többletbájt, hibás egység/funkció/bájtszám/CRC, Modbus kivétel. Írás fordításkor tiltva.
 - Fizikai próbán vizsgálandó: USB enumeráció, DTR, ismert két kérés, érvényes válasz, leválás és újracsatlakozás, timeout, Wi-Fi/Modbus TCP híd. Az USB válasz hosszából állapítjuk meg a keret végét, nem UART 6 ms rés alapján.
 - Kiadási Action összeállítja a factory első telepítő ZIP-et és az OTA binárist, SHA-256 ellenőrzőösszegekkel. Kész release nem bizonyít hardverkompatibilitást.
+
+## 2026-12-14 – D1 mini fizikai PC-s asztali próba
+
+- Kiadás: `d1-test-v0.1.0`, ESP8266EX D1 mini v3.0.0, CH340 USB–UART, 9600 8N1. A Windows CH340 3.9.2024.9 meghajtóval a port megnyitása hibás volt; driverkezelés után az esptool chip_id és a firmware-telepítés sikeres. A tényleges működő driver verzióját nem dokumentáltuk.
+- Sikeres Wi-Fi beállítás és a webes próba engedélyezése után a PC-s szimulátor mindkét korábban a gyári loggeren rögzített kérést bájtpontosan fogadta: `01 03 04 40 00 1D 85 27`, `01 03 10 44 00 13 40 D2`.
+- A felhasználó által bemutatott `bench.py tcp` futás eredménye: `0x0440: OK, 29 registers`, `0x1044: OK, 19 registers`, `Modbus TCP -> UART -> PC simulator -> TCP: OK`. A 13031/TCP két végpont közötti kérés/válasz, a szintetikus regiszterértékek és az RTU CRC ellenőrzése sikeres fizikai D1 mini panellel.
+- A próba nem igazolja a XIAO ESP32-S3 natív CDC kompatibilitását vagy a SOFAR inverter válaszait, és nem tesztelt SOC írást. Az inverter nem volt a D1 minihez csatlakoztatva. Következő: a XIAO PC-s szimulációja, majd biztonságos, kizárólag olvasási inverterpróba.
