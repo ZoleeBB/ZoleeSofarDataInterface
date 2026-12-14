@@ -1,0 +1,4 @@
+.pio/
+include/local_config.h
+__pycache__/
+*.stl

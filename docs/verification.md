@@ -1,0 +1,14 @@
+# Ellenőrzési jegyzék – v0.1.0-dev
+
+## Helyi ellenőrzések
+- Natív C++17: Modbus CRC ismert minta, MBAP tranzakció, tiltott funkciók, hibás unit, hossz/érték, CRC-hiba.
+- SOC: változatlan eredmény, 19-regiszteres célblokk, rossz ID/tartomány, sikertelen előolvasás, két eltérő előolvasás, mentési hiba, ACK, elveszett ACK, hibás ACK és csak olvasásos review, nem alkalmazott írás, ismételt írás tiltása, reboot tartós függő állapottal, idegen regiszter változás, lezárási hiba.
+- 3D: OpenSCAD render; minden mesh élei pontosan 2 orientált felülethez tartoznak, egy összefüggő test, pozitív térfogat; 3MF ZIP/XML érvényes, 5 tálca, minden darab a 256×256 tálcán belül.
+- Firmware-dependenciák: a helyi PlatformIO telepítés PyPI letöltési timeoutba ütközött. GitHub Actions konfigurálva, az ESP32 build státuszát a repó Actions felületén kell ellenőrizni. Fizikai teszt NEM történt.
+
+## Kötelező asztali és helyszíni validáció
+1. PC-ről táplált XIAO, OLED és Wi-Fi, AP nincs, LAN-only, WAN tiltás ellenőrzés routeren; újracsatlakozás, hibás Wi-Fi beállítás; három kliens, fragmentált/pipelined MBAP, hibás keret, RTU timeout; logikai szimulátorral.
+2. USB/WiFi port pontos villamos azonosítása és tápbudget, hardvercsatlakozó ellenőrzése. A forgalmat és a jelszinteket a csatlakozó funkciójának igazolása nélkül nem szabad találgatni.
+3. Inverter csak olvasás; több kliens és meglévő Loxone RS485 kapcsolat együtt; UID, címzés, firmware-verzió és teljes 19 regiszteres blokk. Biztonságos leválasztási és visszaállási terv.
+4. SOC írás engedélyezése külön döntés, első szándékos írás a helyi kijelző előtt, két teljes visszaolvasás; megszakadt kommunikáció és áramkimaradás szimulált tesztje NEM üzemelő inverteren. A régi Synology folyamatot állítsd le az új írás engedélyezése előtt.
+5. Nyak, gallér, panel és üveg száraz próba; a ház tömítési/UV/hőtesztje elektronika nélkül, utána teljes készülék hő- és tápterhelés. A 3MF-et Bambu Studio-ban nyisd meg, ellenőrizd a tálcaszámot és a szeletelt pályát.

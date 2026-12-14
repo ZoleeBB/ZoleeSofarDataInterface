@@ -1,0 +1,44 @@
+#include "protocol.h"
+#include "soc.h"
+#include <cassert>
+#include <iostream>
+using namespace z;
+struct Bus {
+ Block b{};uint32_t t=0;int writes=0,ack=1;bool readable=true,apply=true;
+ bool read(Block& out){out=b;return readable;}
+ int write(const Block& v){writes++;if(apply){b=v;b[CI]=0;}return ack;}
+ uint32_t now(){return t;}
+};
+struct Storage {
+ bool pending=false,canSave=true,canFinish=true;Journal j{};
+ bool save(const Journal& x){if(!canSave||pending)return false;j=x;pending=true;return true;}
+ bool finish(const Journal&,bool){if(!canFinish||!pending)return false;pending=false;return true;}
+};
+Block original(){Block b{};b[DI]=75;b[EI]=90;return b;}
+void step(Soc& s,Bus& b,Storage& st){b.t+=20000;s.tick(b.t,b,st,1,0);}
+void finish(Soc& s,Bus& b,Storage& st){for(int i=0;i<20&&s.busy();i++)step(s,b,st);}
+int main(){
+ uint8_t f[260];auto n=readFrame(f,1,3,0,1);assert(n==8&&f[6]==0x84&&f[7]==0x0a&&crcOk(f,n));
+ uint8_t q[]={0x12,0x34,0,0,0,6,1,3,0x10,0x44,0,19};Request r{};
+ assert(parse(q,sizeof q,r,1)==Error::OK&&r.start==START&&r.tid==0x1234);
+ q[7]=16;assert(parse(q,sizeof q,r,1)==Error::Function);q[7]=3;q[11]=0;assert(parse(q,sizeof q,r,1)==Error::Value);
+ q[11]=19;q[6]=0;assert(parse(q,sizeof q,r,1)==Error::Path);q[6]=1;q[2]=1;assert(parse(q,sizeof q,r,1)==Error::Value);
+ uint8_t ans[]={1,3,2,0,75,0,0};appendCrc(ans,5);uint16_t out;assert(readResponse(ans,7,1,3,1,&out)&&out==75);ans[3]^=1;assert(!readResponse(ans,7,1,3,1,&out));
+ int v;assert(socText("30",v)&&v==30&&!socText("9",v)&&!socText("100",v)&&!socText("30.0",v));
+ Block expected,cmd;auto base=original();assert(target(base,0,30,expected,cmd)&&expected[DI]==70&&cmd[CI]==1);
+ assert(!target(base,1,30,expected,cmd));assert(!target(base,0,9,expected,cmd));
+ for(int ack:{1,0,-1}){
+  Soc s;Bus b;Storage st;b.b=base;b.ack=ack;assert(s.enqueue(30,0));finish(s,b,st);assert(b.writes==1);
+  if(ack==-1){assert(s.locked()&&st.pending);assert(s.reconcile(b.t));finish(s,b,st);}
+  assert(!s.locked()&&!st.pending&&b.b[DI]==70);
+ }
+ {Soc s;Bus b;Storage st;b.b=base;assert(s.enqueue(25,0));finish(s,b,st);assert(!b.writes&&!st.pending);}
+ {Soc s;Bus b;Storage st;b.b=base;st.canSave=false;s.enqueue(30,0);finish(s,b,st);assert(s.locked()&&!b.writes);}
+ {Soc s;Bus b;Storage st;b.b=base;s.enqueue(30,0);step(s,b,st);b.b[4]=1;finish(s,b,st);assert(!b.writes&&!s.locked());}
+ {Soc s;Bus b;Storage st;b.b=base;b.apply=false;b.ack=0;s.enqueue(30,0);finish(s,b,st);assert(s.locked()&&b.writes==1&&st.pending);assert(s.reconcile(b.t));finish(s,b,st);assert(!s.locked()&&b.writes==1);}
+ {Soc s;Bus b;Storage st;b.b=base;s.enqueue(30,0);step(s,b,st);step(s,b,st);assert(st.pending&&b.writes==0);Soc reboot;reboot.j=st.j;reboot.lock("pending");assert(!reboot.enqueue(30,0));assert(reboot.reconcile(b.t));finish(reboot,b,st);assert(b.writes==0&&!st.pending);}
+ {Soc s;Bus b;Storage st;b.b=base;s.enqueue(30,0);step(s,b,st);step(s,b,st);step(s,b,st);b.b[4]=2;finish(s,b,st);assert(s.locked()&&b.writes==1);}
+ {Soc s;Bus b;Storage st;b.b=base;b.readable=false;s.enqueue(30,0);finish(s,b,st);assert(!s.locked()&&!b.writes);}
+ {Soc s;Bus b;Storage st;b.b=base;st.canFinish=false;s.enqueue(30,0);finish(s,b,st);assert(s.locked()&&st.pending&&b.writes==1);}
+ std::cout<<"Protocol / SOC safety tests passed\n";
+}

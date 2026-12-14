@@ -1,0 +1,19 @@
+name: Firmware CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude tests/native.cpp -o /tmp/native && /tmp/native
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install platformio==6.1.18
+      - run: pio run -e xiao_esp32s3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-only-firmware
+          path: .pio/build/xiao_esp32s3/firmware.bin
