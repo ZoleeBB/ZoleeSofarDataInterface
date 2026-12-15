@@ -57,7 +57,8 @@ inline String downloadUpdate(const Settings& c,bool& reboot){
  auto url=baseURL(c);
 #if defined(ZSDI_BOARD_N16R8)
  url+="/n16r8";
-#endifif(!beginLocalGet(h,conn,url+"/manifest.txt"))return "manifest HTTP hiba";
+#endif
+ if(!beginLocalGet(h,conn,url+"/manifest.txt"))return "manifest HTTP hiba";
  int len=h.getSize();if(len<1||len>256){h.end();return "manifest merethiba";}
  char manifest[257];size_t n=h.getStream().readBytes(manifest,len);h.end();
  if(n!=size_t(len))return "manifest megszakadt";manifest[n]=0;

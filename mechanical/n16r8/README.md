@@ -1,4 +1,6 @@
 # N16R8 ház – 44 × 118 × 30 mm, előzetes illesztési prototípus
+ 
+![CAD preview – back, front with optical windows, collar and neck](preview.jpg)
 
 A meglévő XIAO 3MF és CAD változatlan. Az új kivitelen a két héj és a korábbi, mért hollandi/nyak geometria egyetlen P1S tálcán. A három hollandi 23,0 / 23,2 / 23,4 mm közül csak az egyik szükséges a végén; az első nyomtatásnál a gallér-illeszkedés ellenőrzése érdekében maradt mindhárom.
 
