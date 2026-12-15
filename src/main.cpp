@@ -1,5 +1,11 @@
 #include <Arduino.h>
 #include <driver/uart.h>
+#include <esp_log.h>
+#include "board_profile.h"
+#include "led_status.h"
+#if defined(ZSDI_BOARD_N16R8)
+#include <esp32-hal-rgb-led.h>
+#endif
 #include <WiFi.h>
 #include "link_policy.h"
 #include "rtu_rx.h"
@@ -21,9 +27,13 @@
 #endif
 namespace {
 constexpr uint8_t UNIT=1;
-constexpr int RTU_TX_PIN=1,RTU_RX_PIN=2,SDA_PIN=5,SCL_PIN=6; // XIAO D0/D1 UART1, D4/D5 I2C
 constexpr uint16_t PORT=13031;
-HardwareSerial rtu(1); // Separate from ROM/console UART0 (D6/D7).
+#if defined(ZSDI_BOARD_N16R8)
+HardwareSerial& rtu=Serial0; // Onboard CH343P is hardwired to UART0.
+#else
+HardwareSerial rtu(RTU_PORT); // External CH343P, isolated from ROM/console.
+#endif
+constexpr uart_port_t RTU_UART=static_cast<uart_port_t>(RTU_PORT);
 bool uartReady=false,probeActive=false,probePassed=false,hasProbed=false;
 uint32_t onlineSince=0,lastProbe=0,uartChangedAt=0;
 String lastPair="null",lastTxHex="-",lastRxHex="-",lastLinkResult="Not tested";
@@ -40,7 +50,7 @@ WebServer portal(80);DNSServer dns;
 uint32_t tryStart=0,rebootAt=0;
 String setupToken,setupMessage,otaResult="Nincs frissites";
 ImageWriter uploaded;bool uploadOK=false,uploadAuthorized=false;String uploadSHA;uint32_t uploadAt=0;
-bool updateRequested=false,ntpStarted=false;
+bool updateRequested=false,ntpStarted=false,otaDownloading=false;
 uint32_t lastAutoDay=0;
 z::Soc soc;
 Adafruit_SSD1306 oled(128,64,&Wire,-1);
@@ -53,6 +63,10 @@ IPAddress configuredIP,mask,allowed,allowed2,allowed3;
 uint32_t successful=0, failed=0;
 const char* VERSION=FW_VERSION;
 bool maintenance();
+void serviceLED();
+void ledWait(uint32_t duration);
+void startActivity(z::Activity a);
+void stopActivity(bool error);
 void disconnectClients();
 void clearLinkEvidence(){
  probeActive=probePassed=hasProbed=hasBusOK=cacheValid=lastSent=false;
@@ -74,9 +88,9 @@ bool initUART(){
  const uart_stop_bits_t wanted=cfg.serial.stop==10?UART_STOP_BITS_1:cfg.serial.stop==15?UART_STOP_BITS_1_5:UART_STOP_BITS_2;
  uart_stop_bits_t actual=UART_STOP_BITS_1;
  uint32_t actualBaud=0;
- uartReady=uart_set_stop_bits(UART_NUM_1,wanted)==ESP_OK&&
-  uart_get_stop_bits(UART_NUM_1,&actual)==ESP_OK&&actual==wanted&&
-  uart_get_baudrate(UART_NUM_1,&actualBaud)==ESP_OK&&
+ uartReady=uart_set_stop_bits(RTU_UART,wanted)==ESP_OK&&
+  uart_get_stop_bits(RTU_UART,&actual)==ESP_OK&&actual==wanted&&
+  uart_get_baudrate(RTU_UART,&actualBaud)==ESP_OK&&
   actualBaud>=cfg.serial.baud-cfg.serial.baud/50&&actualBaud<=cfg.serial.baud+cfg.serial.baud/50;
  if(!uartReady)rtu.end();
  uartChangedAt=millis();
@@ -89,7 +103,38 @@ bool lan(IPAddress ip){
  for(int i=0;i<4;i++)if((ip[i]&mask[i])!=(configuredIP[i]&mask[i]))return false;
  return true;
 }
-bool maintenance(){return rebootAt||uploaded.busy()||updateRequested;}
+bool maintenance(){return rebootAt||uploaded.busy()||updateRequested||otaDownloading;}
+#if defined(ZSDI_BOARD_N16R8)
+z::Activity ledActivity=z::Activity::None;
+bool ledInFlight=false,ledError=false;
+uint32_t ledEndedAt=0;
+void serviceLED(){
+ const auto now=millis();
+ const auto activity=(ledInFlight||uint32_t(now-ledEndedAt)<220)?ledActivity:z::Activity::None;
+ z::LedInputs in{};
+ in.fault=configFault||!storageReady;
+ in.provisioning=provisioning;
+ in.wifi=online&&WiFi.status()==WL_CONNECTED;
+ in.updating=maintenance();
+ in.locked=soc.locked();
+ in.uart=uartReady;
+ in.healthy=hasBusOK&&uint32_t(now-lastBusOK)<15000;
+ in.commissioned=commissioned();
+ in.attempted=hasProbed||failed||successful;
+ in.error=ledError&&(failed||successful);
+ in.activity=activity;
+ auto c=z::ledColor(in,now);
+ static z::RGB previous{255,255,255};
+ if(!(c==previous)){neopixelWrite(STATUS_RGB_PIN,c.r,c.g,c.b);previous=c;}
+}
+void startActivity(z::Activity a){ledActivity=a;ledInFlight=true;serviceLED();}
+void stopActivity(bool error){if(ledInFlight)ledEndedAt=millis();ledInFlight=false;ledError=error;serviceLED();}
+#else
+void serviceLED(){}
+void startActivity(z::Activity){}
+void stopActivity(bool){}
+#endif
+void ledWait(uint32_t duration){const uint32_t start=millis();while(uint32_t(millis()-start)<duration){serviceLED();delay(1);}}
 bool safeOTA(){return storageReady&&!soc.busy()&&!soc.locked()&&!prefs.isKey("pending")&&!maintenance();}
 
 bool auth(){
@@ -128,13 +173,14 @@ public:
   if(!configured||!uartReady||!online||WiFi.status()!=WL_CONNECTED||maintenance()||len<8)return 0;
   if(!readAllowed(commissioned(),probeActive,req[1],z::be(req+2),z::be(req+4))&&
      (!RTU_WRITE_TESTED||!commissioned()||probeActive||req[1]!=16)){invalid=true;return 0;}
-  while(uint32_t(millis()-lastExchangeEnd)<40)delay(1);
+  while(uint32_t(millis()-lastExchangeEnd)<40){serviceLED();delay(1);}
   uint32_t quiet=millis(),start=quiet;
   while(uint32_t(millis()-quiet)<40){
    while(rtu.available()){rtu.read();++discardedRx;quiet=millis();if(uint32_t(quiet-start)>250){invalid=true;lastLinkResult="No quiet RX";return 0;}}
-   if(uint32_t(millis()-start)>250){invalid=true;lastLinkResult="No quiet RX";return 0;}delay(1);
+   if(uint32_t(millis()-start)>250){invalid=true;lastLinkResult="No quiet RX";return 0;}serviceLED();delay(1);
   }
   if(WiFi.status()!=WL_CONNECTED){invalid=true;lastLinkResult="Wi-Fi lost; not sent";return 0;}
+  startActivity(req[1]==16?z::Activity::Write:z::Activity::Read);
   if(rtu.write(req,len)!=len){invalid=true;lastExchangeEnd=millis();lastLinkResult="UART TX failed";return 0;}
   rtu.flush(true);sent=true;
   z::RtuRx frame(out,req[0],req[1],z::be(req+4));start=millis();uint32_t last=start;
@@ -146,7 +192,7 @@ public:
    }
    if(frame.invalid){invalid=true;break;}
    if(frame.complete()&&uint32_t(millis()-last)>=40){invalid=!frame.valid();lastExchangeEnd=millis();return frame.n;}
-   delay(1);
+   serviceLED();delay(1);
   }
   invalid=invalid||frame.n!=0;lastExchangeEnd=millis();return frame.n;
  }
@@ -158,21 +204,22 @@ public:
   auto l=z::readFrame(q,UNIT,fc,start,count);lastTxHex=hexFrame(q,l);
   auto n=exchange(q,l,r,3000,sent,invalid);lastSent=sent;lastRxHex=hexFrame(r,n);
   if(!invalid&&sent&&z::readResponse(r,n,UNIT,fc,count,out)){
-   successful++;hasBusOK=true;lastBusOK=millis();lastLinkResult="CRC OK";return 0;
+   successful++;hasBusOK=true;lastBusOK=millis();lastLinkResult="CRC OK";stopActivity(false);return 0;
   }
   failed++;uint8_t ex=invalid?0:z::exception(r,n,UNIT,fc);
   if(ex)lastLinkResult="RTU exception";
   else if(sent)lastLinkResult=n?"Invalid/incomplete RTU reply":"No reply";
-  return ex?ex:11;
+  stopActivity(true);return ex?ex:11;
  }
  bool read(z::Block& b){bool ok=readRegs(3,z::START,z::N,b.data())==0;cacheValid=ok;if(ok){cached=b;cacheAt=millis();}return ok;}
  int write(const z::Block& b){
   if(!RTU_WRITE_TESTED||!commissioned()||!cfg.writes||!storageReady)return -1;
   cacheValid=false;uint8_t q[64],r[256];bool sent,invalid;
   size_t n=exchange(q,z::writeFrame(q,UNIT,b),r,15000,sent,invalid);
+  bool ack=sent&&!invalid&&n&&z::writeAck(r,n,UNIT);stopActivity(!ack);
   if(!sent||invalid)return -1;
   if(!n)return 0;
-  return z::writeAck(r,n,UNIT)?1:-1;
+  return ack?1:-1;
  }
 } bus;
 String probeOne(uint16_t start,uint16_t count,bool& pass){
@@ -204,7 +251,7 @@ String blockJson(const z::Block& b){
 }
 String state(){
  String s="{\"version\":\"";s+=VERSION;s+="\",\"uart_confirmed\":";s+=commissioned()?"true":"false";
- s+=",\"transport\":\"ch343p_uart1\",\"usb_host_status\":\"not_observable\",\"uart_ready\":";s+=uartReady?"true":"false";
+ s+=",\"board\":\""+String(BOARD_ID)+"\",\"image_profile\":\""+String(IMAGE_PROFILE)+"\",\"transport\":\""+String(TRANSPORT_ID)+"\",\"usb_host_status\":\"not_observable\",\"uart_ready\":";s+=uartReady?"true":"false";
  s+=",\"uart_baud\":"+String(cfg.serial.baud)+",\"uart_stop\":"+String(cfg.serial.stop)+",\"uart_format\":\""+String(stopLabel(cfg.serial.stop))+"\"";
  s+=",\"link_ok\":";s+=(hasBusOK&&uint32_t(millis()-lastBusOK)<15000)?"true":"false";
  s+=",\"probe_ready\":";s+=probeReady()?"true":"false";s+=",\"probe_passed\":";s+=probePassed?"true":"false";
@@ -251,7 +298,7 @@ void setupHTTP(){
   if(web.arg("confirmed")!="YES"||!probeReady()){json(409,state());return;}
   captureStartupRx();probeActive=true;probePassed=false;bool firstOK=false,secondOK=false;
   String first=probeOne(0x0440,29,firstOK);
-  delay(4000);
+  ledWait(4000);
   String second=probeOne(0x1044,19,secondOK);
   probeActive=false;hasProbed=true;lastProbe=millis();probePassed=firstOK&&secondOK;
   lastPair="["+first+","+second+"]";lastPoll=millis();json(200,state());
@@ -285,7 +332,7 @@ void setupHTTP(){
  web.on("/api/ota/check",HTTP_POST,[]{if(!auth())return;if(!safeOTA()||!*cfg.updateHost||!*cfg.updateKey){web.send(409,"text/plain","Busy, locked or update source not configured");return;}updateRequested=true;otaResult="Ellenorzes sorban";web.send(202,"text/plain",otaResult);});
  web.on("/api/ota/upload",HTTP_POST,[]{
   if(!auth()){uploaded.abort();return;}
-  if(!uploadAuthorized||!uploadOK||!uploaded.finish(uploadSHA)){uploaded.abort();web.send(400,"text/plain","OTA rejected: size, hash, busy or invalid image");uploadOK=uploadAuthorized=false;return;}
+  if(!uploadAuthorized||!uploadOK||!uploaded.finish(uploadSHA)){uploaded.abort();web.send(400,"text/plain","OTA rejected: size, hash, hardware profile, busy or invalid image");uploadOK=uploadAuthorized=false;return;}
   uploadOK=uploadAuthorized=false;otaResult="Fajl telepitve";web.send(200,"text/plain","OK; restarting");rebootAt=millis()+1500;
  },[]{
   HTTPUpload& u=web.upload();
@@ -294,7 +341,7 @@ void setupHTTP(){
    uint32_t size;String header=web.header("Authorization");
    uploadSHA=web.arg("sha256");
    if(lan(web.client().remoteIP())&&sameSecret(header,String("Bearer ")+cfg.token)&&safeOTA()&&hexString(uploadSHA.c_str(),64)&&number(web.arg("size"),size)&&u.filename.endsWith(".bin")){
-    uploadAuthorized=true;uploadAt=millis();uploadOK=uploaded.begin(size);}
+    uploadAuthorized=true;uploadAt=millis();uploadOK=uploaded.begin(size);serviceLED();}
   }else if(u.status==UPLOAD_FILE_WRITE){uploadAt=millis();if(uploadOK)uploadOK=uploaded.write(u.buf,u.currentSize);}
   else if(u.status==UPLOAD_FILE_ABORTED){uploaded.abort();uploadAuthorized=uploadOK=false;}
  });
@@ -393,10 +440,17 @@ void tickUpdates(){
  updateRequested=false;
  if(!safeOTA()||!*cfg.updateHost||!localIP(cfg.updateHost,host)||!lan(host)||!*cfg.updateKey){otaResult="Frissites tiltva / forras hiba";return;}
  for(auto& c:clients)reset(c);
- bool restart=false;otaResult=downloadUpdate(cfg,restart);if(restart)rebootAt=millis()+1500;
+ bool restart=false;
+ // Keep LED in OTA state throughout blocking download.
+ otaDownloading=true;serviceLED();otaResult=downloadUpdate(cfg,restart);otaDownloading=false;if(restart)rebootAt=millis()+1500;
 }
 }
 void setup(){
+#if defined(ZSDI_BOARD_N16R8)
+ // Do not write application debug output to the inverter UART0. ROM/bootloader output is separate.
+ esp_log_level_set("*",ESP_LOG_NONE);
+ neopixelWrite(STATUS_RGB_PIN,0,0,0);
+#endif
  storageReady=prefs.begin("zsofar",false);if(!storageReady)soc.lock("nvs_unavailable");
  else if(prefs.isKey("pending")){if(prefs.getBytesLength("pending")==sizeof soc.j&&prefs.getBytes("pending",&soc.j,sizeof soc.j)==sizeof soc.j&&soc.j.valid(UNIT,Z_BATTERY_ID))soc.lock("pending_after_reboot");else soc.lock("corrupt_pending");}
  configReady=settingsStore.begin("zsettings",false);
@@ -412,9 +466,13 @@ void setup(){
      migrateSettings(old,cfg)&&saveSettings(settingsStore,cfg);
    }
    configured=loaded&&validSettings(cfg);configFault=!configured;
+   if(configured&&settingsStore.getString("board")!=BOARD_ID){
+    cfg.uart=cfg.writes=0;
+    if(!saveSettings(settingsStore,cfg)||settingsStore.putString("board",BOARD_ID)!=strlen(BOARD_ID)){configured=false;configFault=true;}
+   }
   }
  }else configFault=true;
- // Load the saved profile before touching UART1; no automatic reads before approval.
+ // Load the saved profile before touching the inverter UART; no automatic reads before approval.
  if(!configFault)initUART();
  if(Z_OLED){Wire.begin(SDA_PIN,SCL_PIN);Wire.setTimeOut(30);Wire.beginTransmission(Z_OLED_ADDR);
   if(Wire.endTransmission()==0){displayReady=oled.begin(SSD1306_SWITCHCAPVCC,Z_OLED_ADDR,false,false);if(displayReady)oled.ssd1306_command(SSD1306_SETCONTRAST),oled.ssd1306_command(cfg.contrast);}}
@@ -424,13 +482,13 @@ void setup(){
 void loop(){
  captureStartupRx();
  if(rebootAt&&int32_t(millis()-rebootAt)>=0){ESP.restart();return;}
- if(provisioning){tickPortal();if(millis()-lastOLED>=1000){lastOLED=millis();display();}delay(2);return;}
+ if(provisioning){tickPortal();serviceLED();if(millis()-lastOLED>=1000){lastOLED=millis();display();}delay(2);return;}
  bool connected=networkConfigured&&WiFi.status()==WL_CONNECTED&&privateIP(WiFi.localIP());
  if(connected){configuredIP=WiFi.localIP();mask=WiFi.subnetMask();connected=mask==IPAddress(255,255,255,0); // explicit /24 LAN
   allowed=allowed2=allowed3=IPAddress(0,0,0,0);allowed.fromString(cfg.clients[0]);allowed2.fromString(cfg.clients[1]);allowed3.fromString(cfg.clients[2]);}
  if(connected&&!online)onlineSince=millis();
  if(!connected&&online)probePassed=false;
- online=connected;
+ online=connected;serviceLED();
  if(online&&!services){tcp.begin();web.begin();services=true;}
  if(!online&&services){for(auto &c:clients)reset(c);tcp.end();web.stop();services=false;ntpStarted=false;}
  if(networkConfigured&&!online&&millis()-lastReconnect>=15000){lastReconnect=millis();WiFi.reconnect();}
@@ -439,6 +497,6 @@ void loop(){
  if(!maintenance())soc.tick(millis(),bus,journal,UNIT,Z_BATTERY_ID);
  if(online&&commissioned()&&!soc.busy()&&!maintenance()&&millis()-lastPoll>=10000){lastPoll=millis();bus.read(cached);}
  if(millis()-lastOLED>=1000){lastOLED=millis();display();}
- delay(2);
+ serviceLED();delay(2);
 }
 

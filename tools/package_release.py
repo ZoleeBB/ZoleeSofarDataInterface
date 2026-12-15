@@ -1,4 +1,4 @@
-"""Package an already-built XIAO ESP32-S3 image; do not generate or publish keys."""
+"""Package both already-built hardware profiles; do not generate or publish keys."""
 import argparse
 import hashlib
 import pathlib
@@ -30,7 +30,20 @@ def main():
         return
     if not args.boot_app:
         parser.error("--boot-app is required")
-    pio = ROOT / ".pio/build/xiao_esp32s3"
+    profiles = [
+        ("xiao_esp32s3", "xiao-esp32s3", "XIAO ESP32-S3, 8 MB, external CH343P UART1", "8MB"),
+        ("hestore_n16r8", "n16r8", "HESTORE N16R8, 16 MB, onboard CH343P UART0", "16MB"),
+    ]
+    out = ROOT / "dist"
+    out.mkdir(exist_ok=True)
+    assets = []
+    for env, profile, label, flash in profiles:
+        assets.extend(package_profile(args, tag, build, env, profile, label, flash, out))
+    (out / "SHA256SUMS.txt").write_text("".join(f"{digest(p)}  {p.name}\n" for p in assets), encoding="utf-8")
+    (out / "build-info.txt").write_text(f"version={tag}\nbuild={build}\ncommit={args.commit}\nboards=xiao-esp32s3,n16r8\n", encoding="utf-8")
+
+def package_profile(args, tag, build, env, profile, label, flash, out):
+    pio = ROOT / ".pio/build" / env
     files = {"bootloader.bin": pio / "bootloader.bin",
              "partitions.bin": pio / "partitions.bin",
              "boot_app0.bin": args.boot_app,
@@ -44,24 +57,27 @@ def main():
         raise ValueError("Flash segment overlap")
     if any(files[f].read_bytes()[0] != 0xe9 for f in ("firmware.bin", "bootloader.bin")):
         raise ValueError("Not an ESP image")
-    out = ROOT / "dist"
-    out.mkdir(exist_ok=True)
-    prefix = f"ZoleeSofarDataInterface-{tag}-xiao-esp32s3"
+    prefix = f"ZoleeSofarDataInterface-{tag}-{profile}"
     ota = out / (prefix + "-ota.bin")
     first = out / (prefix + "-first-flash.zip")
+    image = files["firmware.bin"].read_bytes()
+    if f"ZSDI_HW_PROFILE={profile};".encode() not in image:
+        raise ValueError(f"Image profile mismatch: {env}")
     shutil.copyfile(files["firmware.bin"], ota)
     instructions = f"""Zolee Sofar Data Interface {tag} (build {build})
 Commit: {args.commit}
-XIAO ESP32-S3, 8 MB, CH343P UART1; keep inverter disconnected during installation.
+{label}; keep inverter disconnected during installation.
+Use the native USB port for N16R8 flashing, not the COM port. Identify the COM port physically.
 FIRST INSTALL ONLY. This writes the partition table and initializes OTA data.
 For already configured devices use the separate OTA .bin, not this ZIP.
 Extract all files, verify their SHA256, install Python esptool (pip install esptool==4.8.1).
 Enter ROM download mode: hold BOOT, press RESET, release RESET, then BOOT.
 Find the new COM port; replace COMx below (Linux/macOS: /dev/tty...).
-python -m esptool --chip esp32s3 --port COMx write_flash 0x0 bootloader.bin 0x8000 partitions.bin 0xe000 boot_app0.bin 0x10000 firmware.bin
+python -m esptool --chip esp32s3 --port COMx write_flash --flash_size {flash} 0x0 bootloader.bin 0x8000 partitions.bin 0xe000 boot_app0.bin 0x10000 firmware.bin
 Reset after flashing. Do not attach the PC and inverter at the same time.
-Do not install this firmware on the inverter itself, only the XIAO.
-After verified wiring, PC-only test: pip install pyserial; python ch343_probe.py simulate COMx.
+Do not install this firmware on the inverter itself, only the corresponding logger MCU.
+After verified wiring, disconnect the native USB; use only the CH343 port on the PC.
+PC-only test: pip install pyserial; python ch343_probe.py simulate COMx.
 Use the manual two-request web probe; do not enable commissioning on synthetic values.
 """
     with zipfile.ZipFile(first, "w", compression=zipfile.ZIP_DEFLATED) as z:
@@ -71,12 +87,10 @@ Use the manual two-request web probe; do not enable commissioning on synthetic v
         z.write(ROOT / "tools/ch343_probe.py", "ch343_probe.py")
         z.writestr("FLASH.txt", instructions)
         z.writestr("SHA256SUMS.txt", "".join(f"{digest(p)}  {name}\n" for name, p in files.items()))
-    sums = out / "SHA256SUMS.txt"
-    sums.write_text("".join(f"{digest(p)}  {p.name}\n" for p in (ota, first)), encoding="utf-8")
-    (out / "build-info.txt").write_text(f"version={tag}\nbuild={build}\ncommit={args.commit}\nboard=seeed_xiao_esp32s3\n", encoding="utf-8")
     with zipfile.ZipFile(first) as z:
         if z.testzip() is not None or z.read("firmware.bin") != ota.read_bytes():
             raise ValueError("Package integrity failure")
+    return ota, first
 
 if __name__ == "__main__":
     main()
