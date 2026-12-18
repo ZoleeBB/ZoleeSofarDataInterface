@@ -4,16 +4,24 @@ const scripts=Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1])
 assert.equal(scripts.length,2);
 new vm.Script(scripts[0]);
 const src=scripts[1];
+const modes=['online','read','write','wifi','rtu','waiting','ota','setup','locked','uart','fault'];
+for(const name of modes)assert.equal((html.match(new RegExp('<span class="led-dot" data-led="'+name+'"','g'))||[]).length,1);
+for(const [name,period] of Object.entries({wifi:1000,rtu:1000,waiting:2000,setup:1600,locked:1400,uart:400,fault:400})){
+ assert(html.includes('animation:led-'+name+' '+period+'ms steps(1,end) infinite'));
+ assert(html.includes('@keyframes led-'+name+'{'));
+}
+assert(html.includes('prefers-reduced-motion:reduce'));
 function app(){
  let now=0,reloads=0,els=new Map(),storage=new Map(),buttons=[{disabled:false},{disabled:true}];
- const get=id=>{if(!els.has(id))els.set(id,{textContent:'',value:'',hidden:true,disabled:false,elements:{}});return els.get(id)};
+ const messages=[];
+ const get=id=>{if(!els.has(id))els.set(id,{get textContent(){return this._text||''},set textContent(v){this._text=v;if(id==='msg')messages.push(v)},value:'',hidden:true,disabled:false,elements:{}});return els.get(id)};
  get('token').value='example-token';
  const context=vm.createContext({document:{getElementById:get,querySelectorAll:()=>buttons.filter(b=>!b.disabled)},
    sessionStorage:{getItem:k=>storage.get(k)||null,removeItem:k=>storage.delete(k),setItem:(k,v)=>storage.set(k,v)},
    location:{origin:'http://192.168.2.7:8095',hostname:'192.168.2.7',reload:()=>reloads++},
    setTimeout:(f,ms)=>{now+=ms;f();return 1},clearTimeout:()=>{},Date:{now:()=>now},console});
  vm.runInContext(src,context);vm.runInContext('beginRestartOperation()',context);
- return {context,get,storage,buttons,time:()=>now,reloads:()=>reloads,run:expr=>vm.runInContext(expr,context)};
+ return {context,get,storage,buttons,messages,time:()=>now,reloads:()=>reloads,run:expr=>vm.runInContext(expr,context)};
 }
 (async()=>{
  let a=app(),checks=0;
@@ -22,12 +30,12 @@ function app(){
  assert.equal(a.reloads(),1);assert.equal(checks,2);assert.equal(JSON.parse(a.storage.get('zsdi-restart-token')).token,'example-token');
  a=app();a.context.health=async()=>({version:'0.4.5-dev',boot_id:10});a.context.timedGet=async()=> 'Nincs ujabb verzio';
  await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'},{githubOTA:true})");
- assert.equal(a.reloads(),0);assert.match(a.get('msg').textContent,/Nincs ujabb verzio/);assert.equal(a.buttons[0].disabled,false);assert.equal(a.buttons[1].disabled,true);
+ assert.equal(a.reloads(),0);assert.match(a.get('msg').textContent,/Nincs újabb verzió.*nem indult újra/);assert.equal(a.buttons[0].disabled,false);assert.equal(a.buttons[1].disabled,true);assert.match(a.messages[0],/GitHub-frissítés állapotának ellenőrzése/);assert(!a.messages.some(m=>m.includes('Újraindulás ellenőrzése')));
  a=app();a.context.health=async()=>{throw Error('offline')};
  await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'})");assert.equal(a.reloads(),0);assert(a.time()>=150000);assert.match(a.get('msg').textContent,/nem sikerült igazolni/);
  a=app();a.context.health=async()=>{throw Error('must not probe a different IP')};
  await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'},{newIP:'192.168.2.8'})");assert.equal(a.reloads(),0);assert.match(a.get('msg').textContent,/192.168.2.8/);assert.equal(a.storage.size,0);
  a=app();await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'},{dhcpChange:true})");assert.match(a.get('msg').textContent,/DHCP/);
  a=app();a.context.health=async()=>({version:'0.4.4-dev'});await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'})");assert.equal(a.reloads(),1);assert.equal(a.storage.size,0);
- console.log('Restart UI logic: 6 simulated scenarios passed');
+ console.log('Restart UI logic: 6 simulated scenarios and RGB legend passed');
 })().catch(e=>{console.error(e);process.exit(1)});

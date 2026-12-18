@@ -1,4 +1,4 @@
 #pragma once
 #include <cstdint>
-constexpr uint32_t FW_BUILD=10001;
-constexpr const char* FW_VERSION="1.0.1";
+constexpr uint32_t FW_BUILD=10002;
+constexpr const char* FW_VERSION="1.0.2";

@@ -46,12 +46,13 @@ A natív tesztek az RTU keretezést, CRC-t, FC03/04/06/16 méret- és címtartom
 
 Éles v1.0.0 ellenőrzés (2026-12-18): webes OTA után működő adatolvasás; az inverter kézi óraszinkronjának eredménye „Sikeresen ellenőrizve”, a visszaolvasott idő eltérése 2 s. A napi automatikus óraszinkron időzítése és a nyers írás külön ellenőrzendő.
 
+Éles v1.0.1 ellenőrzés (2026-12-18): beállítások migrációja és új hálózati paraméterek mentése sikeres. A közvetlen GitHub HTTPS verzióellenőrzés azonos stabil verzióval „Nincs újabb verzió” eredményt adott. A Loxone a NAS helyett közvetlenül a logger 8095-ös HTTP API-ján küldött min. SOC értékeket: 21:12:59-kor 15%, 21:13:59-kor 50%, mindkettő verified. 44 sikeres tranzakció, 0 hiba, pending=false, locked=false, fresh=true. Az átálláskori HTTP 409 oka a konkrét választest hiányában nem bizonyított, a két írás sikeres. A következő kiadás közvetlen letöltése ellenőrizendő.
+
 Kiadás utáni, még elvégzendő **fizikai** ellenőrzés:
 - Minimum SOC 55 → unchanged.
-- Igény szerinti új minimum SOC és inverteren történő ellenőrzés.
 - Engedélyezett Modbus kliensről ismert, dokumentált írható, nem védelmi regiszter FC06/FC16 művelete és visszaolvasása. Nem engedélyezett kliens írása elutasítandó.
 - Napi automatikus óraszinkron megfigyelése 04:15-kor.
-- v1.0.1 OTA migráció: token, IP, Modbus kliensek, UTC/NTP és óraszinkron beállítások; gateway, DNS, maszk mentése; GitHub ellenőrzés azonos verzióval, később újabb stabil kiadással tényleges OTA. A GitHub OTA-policy és hálózati migráció natív tesztjei nem helyettesítik az eszközön végzett HTTPS próbát.
+- v1.0.2 közvetlen GitHub OTA letöltés, telepítés, újraindítás, aktuális verzió és konfiguráció megmaradásának ellenőrzése. A webes LED-jelmagyarázat ellenőrzése a panel valós jelzéseivel.
 - OLED bekötés, fényerő és 180° forgatás; hosszú távú Wi-Fi/Modbus stabilitás.
 
 A táblázat éles eredményei az adott inverterre és panelre vonatkoznak; új firmware-funkciók szimulációja nem helyettesíti a fizikai ellenőrzést.
