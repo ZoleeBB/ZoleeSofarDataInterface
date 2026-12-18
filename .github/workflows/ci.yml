@@ -18,6 +18,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python tools/ch343_probe.py self-test
+      - run: node tests/web_restart.js
       - run: pip install platformio==6.1.18
       - run: pio run -e ${{ matrix.env }}
       - uses: actions/upload-artifact@v4

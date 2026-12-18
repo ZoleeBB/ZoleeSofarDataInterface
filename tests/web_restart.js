@@ -1,0 +1,33 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const html=fs.readFileSync(require('node:path').join(__dirname,'../include/ui.h'),'utf8');
+const scripts=Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1]);
+assert.equal(scripts.length,2);
+new vm.Script(scripts[0]);
+const src=scripts[1];
+function app(){
+ let now=0,reloads=0,els=new Map(),storage=new Map(),buttons=[{disabled:false},{disabled:true}];
+ const get=id=>{if(!els.has(id))els.set(id,{textContent:'',value:'',hidden:true,disabled:false,elements:{}});return els.get(id)};
+ get('token').value='example-token';
+ const context=vm.createContext({document:{getElementById:get,querySelectorAll:()=>buttons.filter(b=>!b.disabled)},
+   sessionStorage:{getItem:k=>storage.get(k)||null,removeItem:k=>storage.delete(k),setItem:(k,v)=>storage.set(k,v)},
+   location:{origin:'http://192.168.2.7:8095',hostname:'192.168.2.7',reload:()=>reloads++},
+   setTimeout:(f,ms)=>{now+=ms;f();return 1},clearTimeout:()=>{},Date:{now:()=>now},console});
+ vm.runInContext(src,context);vm.runInContext('beginRestartOperation()',context);
+ return {context,get,storage,buttons,time:()=>now,reloads:()=>reloads,run:expr=>vm.runInContext(expr,context)};
+}
+(async()=>{
+ let a=app(),checks=0;
+ a.context.health=async()=>{assert(a.time()>=30000);return {version:'0.4.5-dev',boot_id:++checks===1?10:11}};
+ await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'})");
+ assert.equal(a.reloads(),1);assert.equal(checks,2);assert.equal(JSON.parse(a.storage.get('zsdi-restart-token')).token,'example-token');
+ a=app();a.context.health=async()=>({version:'0.4.5-dev',boot_id:10});a.context.timedGet=async()=> 'Nincs ujabb verzio';
+ await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'},{localOTA:true})");
+ assert.equal(a.reloads(),0);assert.match(a.get('msg').textContent,/Nincs ujabb verzio/);assert.equal(a.buttons[0].disabled,false);assert.equal(a.buttons[1].disabled,true);
+ a=app();a.context.health=async()=>{throw Error('offline')};
+ await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'})");assert.equal(a.reloads(),0);assert(a.time()>=150000);assert.match(a.get('msg').textContent,/nem sikerült igazolni/);
+ a=app();a.context.health=async()=>{throw Error('must not probe a different IP')};
+ await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'},{newIP:'192.168.2.8'})");assert.equal(a.reloads(),0);assert.match(a.get('msg').textContent,/192.168.2.8/);assert.equal(a.storage.size,0);
+ a=app();await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'},{dhcpChange:true})");assert.match(a.get('msg').textContent,/DHCP/);
+ a=app();a.context.health=async()=>({version:'0.4.4-dev'});await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'})");assert.equal(a.reloads(),1);assert.equal(a.storage.size,0);
+ console.log('Restart UI logic: 6 simulated scenarios passed');
+})().catch(e=>{console.error(e);process.exit(1)});

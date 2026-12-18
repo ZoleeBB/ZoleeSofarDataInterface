@@ -24,6 +24,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python tools/ch343_probe.py self-test
+      - run: node tests/web_restart.js
       - run: pip install platformio==6.1.18
       - run: pio run -e xiao_esp32s3 -e hestore_n16r8
       - name: Package verified firmware

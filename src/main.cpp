@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <driver/uart.h>
 #include <esp_log.h>
+#include <esp_system.h>
 #include "board_profile.h"
 #include "led_status.h"
 #if defined(ZSDI_BOARD_N16R8)
@@ -62,7 +63,7 @@ z::Block cached{};
 bool cacheValid=false;
 IPAddress configuredIP,mask,allowed,allowed2,allowed3;
 uint32_t successful=0, failed=0;
-uint32_t wifiDisconnects=0;
+uint32_t wifiDisconnects=0,bootId=0;
 bool wifiRadioConfigOK=false;
 // 80 quarter-dBm = 20 dBm requested ceiling. The PHY/driver and regulatory limits
 // still govern actual per-rate transmit power. Never change the country setting.
@@ -313,8 +314,8 @@ String state(){
 #include "ui.h"
 void setupHTTP(){
  const char* headers[]={"Authorization"};web.collectHeaders(headers,1);
- web.on("/",HTTP_GET,[]{if(!lan(web.client().remoteIP())){web.send(403);return;}web.send_P(200,"text/html",PAGE);});
- web.on("/healthz",HTTP_GET,[]{if(!lan(web.client().remoteIP())){web.send(403);return;}json(200,String("{\"version\":\"")+VERSION+"\"}");});
+ web.on("/",HTTP_GET,[]{if(!lan(web.client().remoteIP())){web.send(403);return;}web.sendHeader("Cache-Control","no-store");web.send_P(200,"text/html",PAGE);});
+ web.on("/healthz",HTTP_GET,[]{if(!lan(web.client().remoteIP())){web.send(403);return;}json(200,String("{\"version\":\"")+VERSION+"\",\"boot_id\":"+String(bootId)+",\"uptime\":"+String(millis()/1000)+"}");});
  web.on("/api/status",HTTP_GET,[]{if(!auth())return;json(200,state());});
  web.on("/api/inspect",HTTP_GET,[]{if(!auth())return;if(soc.busy()||maintenance()){json(409,"{\"error\":\"busy\"}");return;}
   z::Block b;if(!bus.read(b)){json(503,"{\"error\":\"inverter unavailable\"}");return;}
@@ -521,6 +522,7 @@ void setup(){
  if(Z_OLED){Wire.begin(SDA_PIN,SCL_PIN);Wire.setTimeOut(30);Wire.beginTransmission(Z_OLED_ADDR);
   if(Wire.endTransmission()==0){displayReady=oled.begin(SSD1306_SWITCHCAPVCC,Z_OLED_ADDR,false,false);if(displayReady)oled.ssd1306_command(SSD1306_SETCONTRAST),oled.ssd1306_command(cfg.contrast);}}
  setupHTTP();if(configured)networkConfigured=connectWiFi(cfg,false);else if(!configFault)setupPortal();
+ bootId=esp_random(); // Opaque per-boot marker for browser-side restart confirmation.
  display();
 }
 void loop(){
