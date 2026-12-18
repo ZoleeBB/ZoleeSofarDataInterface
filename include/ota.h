@@ -55,9 +55,7 @@ inline bool beginLocalGet(HTTPClient& h,WiFiClient& conn,const String& url){
 inline String downloadUpdate(const Settings& c,bool& reboot){
  reboot=false;Manifest m;WiFiClient conn;HTTPClient h;
  auto url=baseURL(c);
-#if defined(ZSDI_BOARD_N16R8)
- url+="/n16r8";
-#endif
+url+="/n16r8";
  if(!beginLocalGet(h,conn,url+"/manifest.txt"))return "manifest HTTP hiba";
  int len=h.getSize();if(len<1||len>256){h.end();return "manifest merethiba";}
  char manifest[257];size_t n=h.getStream().readBytes(manifest,len);h.end();

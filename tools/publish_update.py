@@ -10,9 +10,8 @@ key=os.environ.get("ZSDI_OTA_KEY","")
 if not re.fullmatch(r"[a-f0-9]{64}",key):p.error("Set ZSDI_OTA_KEY to the configured key")
 data=a.firmware.read_bytes()
 if not 1<=a.build<=4294967295 or not 1024<=len(data)<=0x300000 or data[0]!=0xe9:p.error("bad build or image")
-profiles=[p for p in ("xiao-esp32s3","n16r8") if f"ZSDI_HW_PROFILE={p};".encode() in data]
-if len(profiles)!=1:p.error("image must contain exactly one known board profile")
-if profiles[0]=="n16r8":a.output=a.output/"n16r8"
+if b"ZSDI_HW_PROFILE=n16r8;" not in data or b"ZSDI_HW_PROFILE=xiao-esp32s3;" in data:p.error("N16R8 image required")
+a.output=a.output/"n16r8"
 digest=hashlib.sha256(data).hexdigest()
 payload=f"ZSDI1\n{a.build}\n{len(data)}\n{digest}\n".encode()
 manifest=payload+hmac.new(key.encode(),payload,hashlib.sha256).hexdigest().encode()+b"\n"

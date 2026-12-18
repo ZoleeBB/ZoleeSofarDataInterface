@@ -5,6 +5,7 @@
 #include "settings_record.h"
 #include <cstring>
 #include "soc.h"
+#include "clock.h"
 #include <cassert>
 #include <iostream>
 using namespace z;
@@ -28,7 +29,7 @@ int main(){
  SettingsV4 old{};std::strcpy(old.ssid,"test");std::strcpy(old.token,"token");old.uart=old.writes=1;old.contrast=77;
  for(uint32_t magic:{0x5a444932u,0x5a444933u,0x5a444934u}){
   Settings migrated{};old.magic=magic;assert(migrateSettings(old,migrated));
-  assert(migrated.magic==SETTINGS_MAGIC&&!migrated.uart&&!migrated.writes&&migrated.contrast==77);
+  assert(migrated.magic==SETTINGS_MAGIC&&migrated.uart&&!migrated.writes&&migrated.contrast==77);
   assert(!std::strcmp(migrated.ssid,"test")&&!std::strcmp(migrated.token,"token"));
   assert(validProfile(migrated.serial)&&migrated.serial.baud==115200&&migrated.serial.stop==15);
  }
@@ -37,7 +38,7 @@ int main(){
   for(uint8_t stop:{10,15,20}){
    Settings next{};next.uart=next.writes=1;
    UartProfile p{baud,stop,{}};assert(validProfile(p)&&changeProfile(next,p)&&sameProfile(next.serial,p));
-   assert(!next.uart&&!next.writes&&!readAllowed(next.uart,false,3,0x1044,19));
+   assert(next.uart&&next.writes&&readAllowed(3,0x1044,19));
   }
  {Settings next{};next.uart=1;const auto initial=next.serial;
   assert(!changeProfile(next,UartProfile{0,10,{}})&&!changeProfile(next,UartProfile{115200,11,{}}));
@@ -49,7 +50,7 @@ int main(){
  uint8_t f[260];auto n=readFrame(f,1,3,0,1);assert(n==8&&f[6]==0x84&&f[7]==0x0a&&crcOk(f,n));
  uint8_t q[]={0x12,0x34,0,0,0,6,1,3,0x10,0x44,0,19};Request r{};
  assert(parse(q,sizeof q,r,1)==Error::OK&&r.start==START&&r.tid==0x1234);
- q[7]=16;assert(parse(q,sizeof q,r,1)==Error::Function);q[7]=3;q[11]=0;assert(parse(q,sizeof q,r,1)==Error::Value);
+ q[7]=16;assert(parse(q,sizeof q,r,1)==Error::Value);q[7]=6;assert(parse(q,sizeof q,r,1)==Error::OK&&r.count==1);q[7]=3;q[11]=0;assert(parse(q,sizeof q,r,1)==Error::Value);
  q[11]=19;q[6]=0;assert(parse(q,sizeof q,r,1)==Error::Path);q[6]=1;q[2]=1;assert(parse(q,sizeof q,r,1)==Error::Value);
  uint8_t ans[]={1,3,2,0,75,0,0};appendCrc(ans,5);uint16_t out;assert(readResponse(ans,7,1,3,1,&out)&&out==75);ans[3]^=1;assert(!readResponse(ans,7,1,3,1,&out));
  // Exact requests captured from the factory USB logger.
@@ -66,12 +67,31 @@ int main(){
  {RtuRx a(rx,1,3,125);a.push(1);a.push(4);assert(a.invalid);}
  {RtuRx a(rx,1,3,125);response[254]^=1;for(auto b:response)a.push(b);assert(a.complete()&&!a.valid());response[254]^=1;}
  {uint8_t ex[]={1,0x83,2,0,0};appendCrc(ex,3);RtuRx a(rx,1,3,29);for(auto b:ex)a.push(b);assert(a.valid()&&exception(rx,a.n,1,3)==2);}
- static_assert(!RTU_WRITE_TESTED,"Initial CH343P test release must not write");
- assert(knownProbe(3,0x0440,29)&&knownProbe(3,0x1044,19));
- assert(!readAllowed(false,false,3,0x0440,29)&&readAllowed(false,true,3,0x0440,29)&&readAllowed(false,true,3,0x1044,19));
- assert(!readAllowed(false,true,3,0x0440,28)&&!readAllowed(true,true,4,0x0440,29));
- assert(readAllowed(true,false,4,0x042C,6)&&!readAllowed(true,false,16,0x1044,19));
- assert(!readAllowed(true,false,3,0xffff,2));
+ assert(readAllowed(3,0x0440,29)&&readAllowed(4,0x042C,6)&&!readAllowed(16,0x1044,19));
+ assert(!readAllowed(3,0xffff,2)&&readAllowed(3,0xffff,1)&&readAllowed(3,0,125)&&!readAllowed(3,0,126));
+ {SettingsV5 legacy{};legacy.uart=1;legacy.writes=0;std::strcpy(legacy.token,"stored");legacy.contrast=99;
+  Settings next;assert(migrateSettings(legacy,next,true)&&next.writes&&next.uart&&!next.flip&&!next.clockAuto&&!next.rawClient);
+  assert(!std::strcmp(next.token,"stored")&&next.contrast==99);
+  assert(migrateSettings(legacy,next,false)&&!next.writes);
+  legacy.serial.baud=9600;assert(migrateSettings(legacy,next,true)&&!next.writes&&next.serial.baud==9600);
+ }
+ // Maximum legal FC16, malformed byte count, overflow, unknown FC, FC06 at 0xffff.
+ {uint8_t b[260]{};b[6]=1;b[7]=16;put(b+4,253);put(b+8,65536-123);put(b+10,123);b[12]=246;
+  assert(parse(b,259,r,1)==Error::OK&&r.count==123);
+  b[12]=244;assert(parse(b,259,r,1)==Error::Value);b[12]=246;put(b+8,65536-122);assert(parse(b,259,r,1)==Error::Address);
+  put(b+8,0);put(b+10,124);assert(parse(b,259,r,1)==Error::Value);
+  put(b+4,6);b[7]=6;put(b+8,65535);put(b+10,65535);assert(parse(b,12,r,1)==Error::OK&&r.start==65535);
+  b[7]=5;assert(parse(b,12,r,1)==Error::Function);
+ }
+ {uint8_t a[]={1,6,0xff,0xff,0x12,0x34,0,0};appendCrc(a,6);RtuRx x(rx,1,6,0x1234);for(auto c:a)x.push(c);assert(x.valid());}
+ {ClockValues a{26,12,31,23,59,59},b{27,1,1,0,0,0},bad{26,2,29,0,0,0},good{28,2,29,0,0,0};
+  assert(wallSeconds(b)==wallSeconds(a)+1&&!wallSeconds(bad)&&wallSeconds(good));
+  assert(progressing(wallSeconds(a),wallSeconds(b))&&nearClock(wallSeconds(a),wallSeconds(b),30));
+  assert(!progressing(wallSeconds(b),wallSeconds(a))&&!wallSeconds(ClockValues{26,0,1,0,0,0}));
+  uint16_t values[]={26,12,31,23,59,59,1};assert(writeRegisters(f,1,RTC_WRITE,values,7)==23&&crcOk(f,23));
+  assert(be(f+2)==RTC_WRITE&&be(f+4)==7&&f[6]==14&&be(f+19)==1);
+  uint8_t ack[]={1,16,0x10,0x04,0,7,0,0};appendCrc(ack,6);assert(writeAck(ack,8,1,RTC_WRITE,7)&&!writeAck(ack,8,1));
+ }
  int v;assert(socText("30",v)&&v==30&&!socText("9",v)&&!socText("100",v)&&!socText("30.0",v));
  Block expected,cmd;auto base=original();assert(target(base,0,30,expected,cmd)&&expected[DI]==70&&cmd[CI]==1);
  assert(!target(base,1,30,expected,cmd));assert(!target(base,0,9,expected,cmd));
@@ -88,24 +108,14 @@ int main(){
  {Soc s;Bus b;Storage st;b.b=base;s.enqueue(30,0);step(s,b,st);step(s,b,st);step(s,b,st);b.b[4]=2;finish(s,b,st);assert(s.locked()&&b.writes==1);}
  {Soc s;Bus b;Storage st;b.b=base;b.readable=false;s.enqueue(30,0);finish(s,b,st);assert(!s.locked()&&!b.writes);}
  {Soc s;Bus b;Storage st;b.b=base;st.canFinish=false;s.enqueue(30,0);finish(s,b,st);assert(s.locked()&&st.pending&&b.writes==1);}
- // Bounded live trial: exact baseline, only DOD 50 -> 45 and transient CTRL 1.
- assert(trialBaseline(TRIAL_BEFORE,0)&&!trialBaseline(TRIAL_BEFORE,1));
- Block trialExpected{},trialWrite{};
- assert(target(TRIAL_BEFORE,0,TRIAL_MIN_SOC,trialExpected,trialWrite));
- assert(TRIAL_MIN_SOC==55&&trialExpected[DI]==45&&trialExpected[EI]==90&&trialWrite[CI]==1);
- assert(trialCommand(trialWrite,0)&&!trialCommand(trialExpected,0)&&!trialCommand(trialWrite,1));
- for(size_t i=0;i<N;i++){Block changed=TRIAL_BEFORE;changed[i]^=1;assert(!trialBaseline(changed,0));}
- for(size_t i=0;i<N;i++){Block changed=trialWrite;changed[i]^=1;assert(!trialCommand(changed,0));}
+ // The exact successful physical readback is a regression fixture, no runtime gate.
+ Block live{{0,1,11,5000,0,0,420,3500,3500,50,90,300,4500,0,5,0,2,3,32}};
+ {Soc s;Bus b;Storage st;b.b=live;assert(s.enqueue(55,0));finish(s,b,st);
+  assert(b.writes==1&&b.b[DI]==45&&!s.locked()&&!st.pending);
+  assert(s.enqueue(50,b.t));finish(s,b,st);assert(b.writes==2&&b.b==live);
+  assert(s.enqueue(50,b.t));finish(s,b,st);assert(b.writes==2&&!std::strcmp(s.result,"unchanged"));}
  {uint8_t ack[]={1,16,0x10,0x44,0,0x13,0,0};appendCrc(ack,6);RtuRx a(rx,1,16,19);for(auto b:ack)a.push(b);
   assert(a.valid()&&writeAck(rx,a.n,1));ack[5]=0x12;appendCrc(ack,6);assert(!writeAck(ack,sizeof ack,1));}
- {Soc s;Bus b;Storage st;b.b=TRIAL_BEFORE;assert(s.enqueueTrial(0));finish(s,b,st);
-  assert(b.writes==1&&b.b==trialExpected&&!s.locked()&&!st.pending&&!std::strcmp(s.result,"verified"));}
- {Soc s;Bus b;Storage st;b.b=base;assert(s.enqueueTrial(0));finish(s,b,st);
-  assert(!b.writes&&!st.pending&&!std::strcmp(s.result,"trial_baseline_mismatch"));}
- {Soc s;Bus b;Storage st;b.b=TRIAL_BEFORE;assert(s.enqueueTrial(0));step(s,b,st);b.b[8]^=1;finish(s,b,st);
-  assert(!b.writes&&!st.pending&&!std::strcmp(s.result,"configuration_changed"));}
- {Soc s;Bus b;Storage st;b.b=TRIAL_BEFORE;b.apply=false;b.ack=0;assert(s.enqueueTrial(0));finish(s,b,st);
-  assert(s.locked()&&st.pending&&b.writes==1);}
  std::cout<<"Protocol / SOC safety tests passed\n";
 }
 

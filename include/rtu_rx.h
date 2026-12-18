@@ -20,7 +20,7 @@ public:
    if(b==(fc|0x80))expected=5;
    else if(b!=fc)invalid=true;
    else if(fc==3||fc==4)expected=2*size_t(count)+5;
-   else if(fc==16)expected=8;
+   else if(fc==6||fc==16)expected=8;
    else invalid=true;
    if(expected>256)invalid=true;
   }

@@ -5,11 +5,7 @@
 #include "image_profile_match.h"
 #include "led_status.h"
 int main(){
-#if defined(ZSDI_BOARD_N16R8)
  static_assert(RTU_PORT==0&&RTU_TX_PIN==43&&RTU_RX_PIN==44&&STATUS_RGB_PIN==48);
-#else
- static_assert(RTU_PORT==1&&RTU_TX_PIN==1&&RTU_RX_PIN==2);
-#endif
  static_assert(SDA_PIN==5&&SCL_PIN==6);
  using namespace z;
  LedInputs s{};s.wifi=s.uart=s.healthy=s.commissioned=true;
@@ -31,9 +27,3 @@ int main(){
  }
  match.reset();assert(!match.found());
 }
-
-#if defined(ZSDI_BOARD_N16R8)
-static_assert(RTU_WRITE_TRIAL&&!RTU_WRITE_TESTED,"Only the bounded N16R8 write trial is compiled in");
-#else
-static_assert(!RTU_WRITE_TRIAL&&!RTU_WRITE_TESTED,"XIAO must remain read-only");
-#endif

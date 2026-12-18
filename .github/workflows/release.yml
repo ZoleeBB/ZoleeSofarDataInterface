@@ -19,14 +19,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude tests/native.cpp -o /tmp/native && /tmp/native
       - run: |
-          for b in XIAO N16R8; do g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude -DZSDI_BOARD_$b tests/hardware.cpp -o /tmp/hardware && /tmp/hardware || exit 1; done
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude tests/hardware.cpp -o /tmp/hardware && /tmp/hardware
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python tools/ch343_probe.py self-test
       - run: node tests/web_restart.js
       - run: pip install platformio==6.1.18
-      - run: pio run -e xiao_esp32s3 -e hestore_n16r8
+      - run: pio run -e hestore_n16r8
       - name: Package verified firmware
         run: |
           python tools/package_release.py --boot-app "$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" --commit "$GITHUB_SHA"
@@ -62,4 +62,4 @@ jobs:
           (cd dist && sha256sum --check SHA256SUMS.txt)
           flags=()
           if [[ "$tag" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" "${flags[@]}" --title "Zolee Sofar Data Interface $tag" --notes "XIAO ESP32-S3 (8 MB) and HESTORE N16R8 (16 MB), separate profiles. OTA .bin for web updates; first-flash ZIP for initial USB installation. Verify SHA256SUMS.txt. Test builds are not hardware-validated. See README and verification checklist."
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" "${flags[@]}" --title "Zolee Sofar Data Interface $tag" --notes "HESTORE N16R8 (16 MB) only. OTA .bin for web updates; first-flash ZIP for initial USB installation. Verify SHA256SUMS.txt. Read and SOC write protocol verified on HYD 10KTL-3PH; new raw-write and clock features require on-device verification. See README and verification checklist."

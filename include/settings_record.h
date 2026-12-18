@@ -9,7 +9,8 @@ struct SettingsV4 {
  uint16_t updatePort=8080;
  uint8_t uart=0,writes=0,autoUpdate=0,contrast=64;
 };
-constexpr uint32_t SETTINGS_MAGIC=0x5a444935;
+constexpr uint32_t SETTINGS_V5_MAGIC=0x5a444935;
+constexpr uint32_t SETTINGS_MAGIC=0x5a444936;
 constexpr bool supportedBaud(uint32_t baud){
  return baud==4800||baud==9600||baud==19200||baud==38400||baud==57600||baud==115200;
 }
@@ -28,27 +29,31 @@ constexpr bool sameProfile(const UartProfile& a,const UartProfile& b){
 constexpr const char* stopLabel(uint8_t stop){
  return stop==10?"8N1":stop==15?"8N1.5":stop==20?"8N2":"invalid";
 }
-struct Settings:SettingsV4 {
- UartProfile serial{};
- Settings(){magic=SETTINGS_MAGIC;}
+// Preserve OTA compatibility with 0.4.x, including the admin token and allowed IPs.
+struct SettingsV5:SettingsV4 { UartProfile serial{}; SettingsV5(){magic=SETTINGS_V5_MAGIC;} };
+struct Settings:SettingsV5 {
+ uint8_t flip=0,clockAuto=0,rawClient=0,reserved6=0;
+ Settings(){magic=SETTINGS_MAGIC;uart=1;writes=1;}
 };
 static_assert(std::is_trivially_copyable<Settings>::value,"NVS record must be trivially copyable");
-static_assert(sizeof(SettingsV4)==336,"Legacy NVS record layout");
-static_assert(sizeof(Settings)>sizeof(SettingsV4),"Old and new NVS records must have distinct sizes");
-
-// Never carry approval over from a previous transport/profile. Keep other settings.
+static_assert(sizeof(SettingsV4)==336&&sizeof(SettingsV5)==344&&sizeof(Settings)==348,"NVS ABI");
 inline bool migrateSettings(const SettingsV4& old,Settings& out){
  if(old.magic!=0x5a444932&&old.magic!=0x5a444933&&old.magic!=0x5a444934)return false;
  Settings next{};
  static_cast<SettingsV4&>(next)=old;
- next.magic=SETTINGS_MAGIC;
- next.uart=next.writes=0;
- out=next;
- return true;
+ next.magic=SETTINGS_MAGIC;next.uart=1;next.writes=0;
+ out=next;return true;
+}
+inline bool migrateSettings(const SettingsV5& old,Settings& out,bool n16r8){
+ if(old.magic!=SETTINGS_V5_MAGIC||!validProfile(old.serial))return false;
+ Settings next{};static_cast<SettingsV5&>(next)=old;
+ next.magic=SETTINGS_MAGIC;next.uart=1;
+ // The actual N16R8 commissioning succeeded at this exact serial profile.
+ next.writes=n16r8&&old.uart&&old.serial.baud==115200&&old.serial.stop==15;
+ out=next;return true;
 }
 inline bool changeProfile(Settings& next,const UartProfile& profile){
  if(!validProfile(profile))return false;
  next.serial=profile;
- next.uart=next.writes=0;
  return true;
 }

@@ -5,27 +5,23 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        env: [xiao_esp32s3, hestore_n16r8]
     steps:
       - uses: actions/checkout@v4
       - run: g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude tests/native.cpp -o /tmp/native && /tmp/native
       - run: |
-          for b in XIAO N16R8; do g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude -DZSDI_BOARD_$b tests/hardware.cpp -o /tmp/hardware && /tmp/hardware || exit 1; done
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -Iinclude tests/hardware.cpp -o /tmp/hardware && /tmp/hardware
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python tools/ch343_probe.py self-test
       - run: node tests/web_restart.js
       - run: pip install platformio==6.1.18
-      - run: pio run -e ${{ matrix.env }}
+      - run: pio run -e hestore_n16r8
       - uses: actions/upload-artifact@v4
         with:
-          name: sofar-test-firmware-${{ matrix.env }}-${{ github.sha }}
+          name: sofar-firmware-hestore_n16r8-${{ github.sha }}
           path: |
-            .pio/build/${{ matrix.env }}/firmware.bin
-            .pio/build/${{ matrix.env }}/bootloader.bin
-            .pio/build/${{ matrix.env }}/partitions.bin
+            .pio/build/hestore_n16r8/firmware.bin
+            .pio/build/hestore_n16r8/bootloader.bin
+            .pio/build/hestore_n16r8/partitions.bin
             partitions.csv

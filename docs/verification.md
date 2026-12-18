@@ -1,3 +1,5 @@
+> Historikus 0.4.x fejlesztési és üzembehelyezési napló. A sikeres 2026-12-18-i olvasás/SOC írás után a v1.0.0 aktuális használata a [README](../README.md) és [N16R8](n16r8.md) szerint történik.
+
 # Ellenőrzési jegyzék – v0.1.0-dev
 
 ## Helyi ellenőrzések

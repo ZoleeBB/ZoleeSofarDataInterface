@@ -1,4 +1,4 @@
-"""Package both already-built hardware profiles; do not generate or publish keys."""
+"""Package the N16R8 firmware; do not generate or publish keys."""
 import argparse
 import hashlib
 import pathlib
@@ -31,7 +31,6 @@ def main():
     if not args.boot_app:
         parser.error("--boot-app is required")
     profiles = [
-        ("xiao_esp32s3", "xiao-esp32s3", "XIAO ESP32-S3, 8 MB, external CH343P UART1", "8MB"),
         ("hestore_n16r8", "n16r8", "HESTORE N16R8, 16 MB, onboard CH343P UART0", "16MB"),
     ]
     out = ROOT / "dist"
@@ -40,7 +39,7 @@ def main():
     for env, profile, label, flash in profiles:
         assets.extend(package_profile(args, tag, build, env, profile, label, flash, out))
     (out / "SHA256SUMS.txt").write_text("".join(f"{digest(p)}  {p.name}\n" for p in assets), encoding="utf-8")
-    (out / "build-info.txt").write_text(f"version={tag}\nbuild={build}\ncommit={args.commit}\nboards=xiao-esp32s3,n16r8\n", encoding="utf-8")
+    (out / "build-info.txt").write_text(f"version={tag}\nbuild={build}\ncommit={args.commit}\nboards=n16r8\n", encoding="utf-8")
 
 def package_profile(args, tag, build, env, profile, label, flash, out):
     pio = ROOT / ".pio/build" / env
@@ -78,7 +77,7 @@ Reset after flashing. Do not attach the PC and inverter at the same time.
 Do not install this firmware on the inverter itself, only the corresponding logger MCU.
 After verified wiring, disconnect the native USB; use only the CH343 port on the PC.
 PC-only test: pip install pyserial; python ch343_probe.py simulate COMx.
-Use the manual two-request web probe; do not enable commissioning on synthetic values.
+For PC simulation use 9600 / 8N1 with the inverter disconnected; restore 115200 / 8N1.5 before inverter operation. Never treat synthetic data as real inverter telemetry.
 """
     with zipfile.ZipFile(first, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for name, p in files.items():
