@@ -34,6 +34,7 @@ function app(){
 }
 (async()=>{
  let a=app(),checks=0;
+ assert.match(a.run("modulePresentation({expected:3,active:3,total:3,result:'complete',last_round_ms:5300}).message"),/5.3 s/);
  assert(html.includes('id="packSocValue"')&&html.includes('id="packSocBar"'));
  assert.equal(a.run("modulePresentation({expected:3,pack_soc:48}).packSoc"),48);
  assert.equal(a.run("modulePresentation({expected:0,pack_soc:0}).packSoc"),0);

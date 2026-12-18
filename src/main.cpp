@@ -263,7 +263,7 @@ public:
  }
  bool read(z::Block& b){bool ok=readRegs(3,z::START,z::N,b.data())==0;cacheValid=ok;if(ok){cached=b;cacheAt=millis();}return ok;}
  bool readModule(uint16_t address,uint16_t& value){
-  if(address!=z::MODULE_ACTIVE&&address!=z::MODULE_TOTAL&&address!=z::MODULE_SOC&&address!=z::PACK_SOC)return false;
+  if(address!=z::MODULE_ACTIVE&&address!=z::MODULE_TOTAL&&address!=z::MODULE_SOC&&address!=z::PACK_SOC&&address!=z::MODULE_SELECT)return false;
   return readRegs(3,address,1,&value)==0;
  }
  bool selectModule(uint8_t index){
@@ -422,6 +422,7 @@ String moduleState(){
  s+=",\"pack_soc\":";s+=packSoc.fresh(now)?String(int(packSoc.sample.soc)):String("null");
  s+=",\"warning\":";s+=(moduleScan.mismatch(now)||moduleScan.incompatible(now))?"true":"false";
  s+=",\"scanning\":";s+=moduleScan.scanning()?"true":"false";
+ s+=",\"last_round_ms\":";s+=moduleScan.hasDuration?String(moduleScan.lastDurationMs):String("null");
  s+=",\"result\":\"";s+=moduleScan.result;s+="\",\"soc\":[";
  for(uint8_t i=0;i<moduleScan.expected;++i){
   if(i)s+=',';
