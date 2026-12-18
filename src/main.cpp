@@ -7,6 +7,7 @@
 #include <esp32-hal-rgb-led.h>
 #endif
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include "link_policy.h"
 #include "rtu_rx.h"
 #include <WebServer.h>
@@ -61,6 +62,43 @@ z::Block cached{};
 bool cacheValid=false;
 IPAddress configuredIP,mask,allowed,allowed2,allowed3;
 uint32_t successful=0, failed=0;
+uint32_t wifiDisconnects=0;
+bool wifiRadioConfigOK=false;
+// 80 quarter-dBm = 20 dBm requested ceiling. The PHY/driver and regulatory limits
+// still govern actual per-rate transmit power. Never change the country setting.
+void applyWiFiRadioProfile(){
+ const bool sta=(WiFi.getMode() & WIFI_MODE_STA)!=0;
+ bool psOK=true;
+ if(sta){
+  const bool sleepSettingOK=WiFi.setSleep(false);
+  const esp_err_t psResult=esp_wifi_set_ps(WIFI_PS_NONE);
+  psOK=sleepSettingOK&&psResult==ESP_OK;
+ }
+ const esp_err_t txResult=esp_wifi_set_max_tx_power(80);
+ wifiRadioConfigOK=psOK&&txResult==ESP_OK;
+}
+String wifiDiagnostics(){
+ wifi_ps_type_t ps=WIFI_PS_NONE;
+ int8_t power=0;
+ const bool associated=WiFi.status()==WL_CONNECTED;
+ const bool psKnown=esp_wifi_get_ps(&ps)==ESP_OK;
+ const bool powerKnown=esp_wifi_get_max_tx_power(&power)==ESP_OK;
+ String s=",\"wifi_rssi_dbm\":";
+ s+=associated?String(WiFi.RSSI()):String("null");
+ s+=",\"wifi_channel\":";
+ s+=associated?String(WiFi.channel()):String("null");
+ s+=",\"wifi_bssid\":";
+ if(associated){s+="\"";s+=WiFi.BSSIDstr();s+="\"";}else s+="null";
+ s+=",\"wifi_max_tx_power_dbm\":";
+ s+=powerKnown?String(float(power)/4.0f,2):String("null");
+ s+=",\"wifi_power_save\":";
+ s+=psKnown?(ps==WIFI_PS_NONE?"false":"true"):"null";
+ s+=",\"wifi_radio_config_ok\":";
+ s+=wifiRadioConfigOK?"true":"false";
+ s+=",\"wifi_disconnects\":";
+ s+=String(wifiDisconnects);
+ return s;
+}
 const char* VERSION=FW_VERSION;
 bool maintenance();
 void serviceLED();
@@ -265,6 +303,7 @@ String state(){
  s+=",\"writes_enabled\":";s+=writeEnabled()?"true":"false";s+=",\"pending\":";s+=(soc.busy()||soc.locked())?"true":"false";
  s+=",\"locked\":";s+=soc.locked()?"true":"false";s+=",\"result\":\"";s+=soc.result;s+="\"";
  s+=",\"uptime\":";s+=String(millis()/1000);
+ s+=wifiDiagnostics();
  s+=",\"ok\":";s+=String(successful);s+=",\"errors\":";s+=String(failed);
  if(cacheValid&&millis()-cacheAt<15000&&z::validBlock(cached,Z_BATTERY_ID)){s+=",\"soc\":";s+=String(100-cached[z::DI]);s+=",\"dod\":";s+=String(cached[z::DI]);s+=",\"eod\":";s+=String(cached[z::EI]);}else s+=",\"soc\":null,\"dod\":null";
  s+=",\"fresh\":";s+=(cacheValid&&uint32_t(millis()-cacheAt)<15000)?"true":"false";s+="}";return s;
@@ -396,16 +435,18 @@ void display(){
  oled.display();
 }
 bool connectWiFi(const Settings& c,bool keepAP){
- WiFi.persistent(false);WiFi.mode(keepAP?WIFI_AP_STA:WIFI_STA);WiFi.setAutoReconnect(!keepAP);
+ WiFi.persistent(false);if(!WiFi.mode(keepAP?WIFI_AP_STA:WIFI_STA))return false;WiFi.setAutoReconnect(!keepAP);
+ applyWiFiRadioProfile();
  IPAddress a;if(*c.ip){if(!localIP(c.ip,a)||!WiFi.config(a,IPAddress(0,0,0,0),IPAddress(255,255,255,0),IPAddress(0,0,0,0),IPAddress(0,0,0,0)))return false;}
  else if(!WiFi.config(INADDR_NONE,INADDR_NONE,INADDR_NONE))return false;
- WiFi.begin(c.ssid,c.pass);return true;
+ WiFi.begin(c.ssid,c.pass);applyWiFiRadioProfile();return true;
 }
 bool portalClient(){return provisioning&&portal.client().localIP()==WiFi.softAPIP()&&portal.client().remoteIP()[0]==192&&portal.client().remoteIP()[1]==168&&portal.client().remoteIP()[2]==4;}
 void setupPortal(){
  WiFi.persistent(false);WiFi.mode(WIFI_AP);WiFi.softAPConfig(IPAddress(192,168,4,1),IPAddress(192,168,4,1),IPAddress(255,255,255,0));
  String name="Zolee-Sofar-"+String(uint32_t(ESP.getEfuseMac()&0xffffff),HEX);
  if(!WiFi.softAP(name.c_str(),nullptr,1,0,1)){configFault=true;return;}
+ applyWiFiRadioProfile();
  provisioning=true;setupToken=randomToken();dns.start(53,"*",IPAddress(192,168,4,1));
  portal.on("/",HTTP_GET,[]{if(!portalClient()){portal.send(403);return;}String page=FPSTR(SETUP_PAGE);page.replace("%%TOKEN%%",setupToken);portal.sendHeader("Cache-Control","no-store");portal.send(200,"text/html",page);});
  portal.on("/setup",HTTP_POST,[]{if(!portalClient()){portal.send(403);return;}if(trying||rebootAt){portal.send(409);return;}
@@ -419,9 +460,10 @@ void tickPortal(){
  dns.processNextRequest();portal.handleClient();
  if(trying){
   if(WiFi.status()==WL_CONNECTED&&privateIP(WiFi.localIP())){
+   applyWiFiRadioProfile();
    if(saveSettings(settingsStore,candidate)){setupMessage="Mentve. Uj IP: "+WiFi.localIP().toString()+":8095; AP kikapcsol.";trying=false;rebootAt=millis()+4000;}
-   else {setupMessage="Mentesi hiba";trying=false;WiFi.disconnect(false,false);WiFi.mode(WIFI_AP);}
-  }else if(millis()-tryStart>=30000){trying=false;WiFi.disconnect(false,false);WiFi.mode(WIFI_AP);setupMessage="Nem sikerult. Ellenorizd az SSID-t es jelszot.";}
+   else {setupMessage="Mentesi hiba";trying=false;WiFi.disconnect(false,false);WiFi.mode(WIFI_AP);applyWiFiRadioProfile();}
+  }else if(millis()-tryStart>=30000){trying=false;WiFi.disconnect(false,false);WiFi.mode(WIFI_AP);applyWiFiRadioProfile();setupMessage="Nem sikerult. Ellenorizd az SSID-t es jelszot.";}
  }
 }
 bool networkConfigured=false;
@@ -486,8 +528,8 @@ void loop(){
  bool connected=networkConfigured&&WiFi.status()==WL_CONNECTED&&privateIP(WiFi.localIP());
  if(connected){configuredIP=WiFi.localIP();mask=WiFi.subnetMask();connected=mask==IPAddress(255,255,255,0); // explicit /24 LAN
   allowed=allowed2=allowed3=IPAddress(0,0,0,0);allowed.fromString(cfg.clients[0]);allowed2.fromString(cfg.clients[1]);allowed3.fromString(cfg.clients[2]);}
- if(connected&&!online)onlineSince=millis();
- if(!connected&&online)probePassed=false;
+ if(connected&&!online){applyWiFiRadioProfile();onlineSince=millis();}
+ if(!connected&&online){probePassed=false;++wifiDisconnects;}
  online=connected;serviceLED();
  if(online&&!services){tcp.begin();web.begin();services=true;}
  if(!online&&services){for(auto &c:clients)reset(c);tcp.end();web.stop();services=false;ntpStarted=false;}
@@ -499,4 +541,5 @@ void loop(){
  if(millis()-lastOLED>=1000){lastOLED=millis();display();}
  serviceLED();delay(2);
 }
+
 
