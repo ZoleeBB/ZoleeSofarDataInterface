@@ -23,7 +23,7 @@ assert(rootRoute&&rootRoute[0].includes('send_P(200,"text/html",PAGE)')&&!rootRo
 function app(){
  let now=0,reloads=0,els=new Map(),storage=new Map(),buttons=[{disabled:false},{disabled:true}];
  const messages=[];
- const get=id=>{if(!els.has(id))els.set(id,{get textContent(){return this._text||''},set textContent(v){this._text=v;if(id==='msg')messages.push(v)},value:'',hidden:true,disabled:false,elements:{}});return els.get(id)};
+ const get=id=>{if(!els.has(id))els.set(id,{get textContent(){return this._text||''},set textContent(v){this._text=v;if(id==='msg')messages.push(v)},value:'',hidden:true,disabled:false,elements:{},setAttribute(k,v){this[k]=v}});return els.get(id)};
  get('token').value='example-token';
  const context=vm.createContext({document:{getElementById:get,querySelectorAll:()=>buttons.filter(b=>!b.disabled)},
    sessionStorage:{getItem:k=>storage.get(k)||null,removeItem:k=>storage.delete(k),setItem:(k,v)=>storage.set(k,v)},
@@ -34,6 +34,15 @@ function app(){
 }
 (async()=>{
  let a=app(),checks=0;
+ assert(html.includes('id="packSocValue"')&&html.includes('id="packSocBar"'));
+ assert.equal(a.run("modulePresentation({expected:3,pack_soc:48}).packSoc"),48);
+ assert.equal(a.run("modulePresentation({expected:0,pack_soc:0}).packSoc"),0);
+ assert.equal(a.run("modulePresentation({expected:3,warning:true,pack_soc:100}).packSoc"),100);
+ assert.equal(a.run("modulePresentation({pack_soc:101}).packSoc"),null);
+ assert.equal(a.run("modulePresentation(null).packSoc"),null);
+ a.run("showModules({expected:0,pack_soc:48})");assert.equal(a.get('packSocValue').textContent,'48%');assert.equal(a.get('packSocBar').value,48);
+ a.run("showModules({expected:0,pack_soc:0})");assert.equal(a.get('packSocValue').textContent,'0%');assert.equal(a.get('packSocBar').className,'');
+ a.run("showModules(null)");assert.equal(a.get('packSocValue').textContent,'–');assert.equal(a.get('packSocBar').className,'unknown');
  assert.equal(a.run("modulePresentation({expected:3,active:3,total:3,soc:[0,48,null]}).rows.join(',')"),'0,48,');
  assert.equal(a.run("modulePresentation({expected:3,active:2,total:3,warning:true,soc:[80,90,100]}).rows.every(v=>v===null)"),true);
  assert.match(a.run("modulePresentation({expected:3,active:2,total:3,warning:true}).message"),/Figyelem/);

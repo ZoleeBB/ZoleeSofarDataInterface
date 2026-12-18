@@ -28,7 +28,7 @@ Block original(){Block b{};b[DI]=75;b[EI]=90;return b;}
 void step(Soc& s,Bus& b,Storage& st){b.t+=20000;s.tick(b.t,b,st,1,0);}
 void finish(Soc& s,Bus& b,Storage& st){for(int i=0;i<20&&s.busy();i++)step(s,b,st);}
 struct ModuleBus {
- uint32_t t=0,lastSelectedAt=0;uint16_t active=3,total=3;
+ uint32_t t=0,lastSelectedAt=0;uint16_t active=3,total=3,pack=48;
  uint8_t selected=0;int failIndex=-1;uint16_t failAddress=0;
  std::vector<uint16_t> selects,reads;
  uint32_t now()const{return t;}
@@ -37,10 +37,26 @@ struct ModuleBus {
   reads.push_back(address);if(address==failAddress)return false;
   if(address==MODULE_ACTIVE)value=active;
   else if(address==MODULE_TOTAL)value=total;
+  else if(address==PACK_SOC)value=pack;
   else {assert(address==MODULE_SOC&&uint32_t(t-lastSelectedAt)>=MODULE_SETTLE_MS);value=selected==0?0:selected==1?48:100;}
   return true;
  }
 };
+void packSocTests(){
+ static_assert(PACK_SOC==1544&&PACK_SOC_POLL_MS==120000&&PACK_SOC_FRESH_MS>PACK_SOC_POLL_MS);
+ ModuleBus b;PackSocPoll p;
+ p.tick(b,false);assert(b.reads.empty()&&!p.fresh(b.t));
+ p.tick(b,true);assert(p.fresh(b.t)&&p.sample.soc==48&&b.reads==std::vector<uint16_t>{1544}&&b.selects.empty());
+ b.t=119999;p.tick(b,true);assert(b.reads.size()==1);
+ b.t=120000;b.pack=0;p.tick(b,true);assert(p.fresh(b.t)&&p.sample.soc==0&&b.reads.size()==2);
+ b.t=240000;b.pack=101;p.tick(b,true);assert(!p.fresh(b.t)&&b.reads.size()==3);
+ b.t=360000;b.pack=100;p.tick(b,true);assert(p.fresh(b.t)&&p.sample.soc==100);
+ b.t=510000;assert(!p.fresh(b.t));b.failAddress=PACK_SOC;p.tick(b,true);assert(!p.fresh(b.t));
+ p.reset();b.failAddress=0;b.t=0xfffff000u;p.tick(b,true);assert(p.fresh(b.t));
+ b.t+=119999;p.tick(b,true);assert(p.fresh(b.t));const size_t n=b.reads.size();
+ b.t++;p.tick(b,true);assert(b.reads.size()==n+1&&p.fresh(b.t)&&b.selects.empty());
+ p.reset();assert(!p.fresh(b.t));
+}
 void moduleTests(){
  static_assert(BATTERY_POLL_MS==60000&&BATTERY_FRESH_MS>BATTERY_POLL_MS&&LINK_FRESH_MS>BATTERY_POLL_MS);
  static_assert(selectorOverlap(MODULE_SELECT,1)&&selectorOverlap(MODULE_SELECT-1,2)&&!selectorOverlap(MODULE_SELECT-1,1)&&!selectorOverlap(MODULE_SELECT+1,1));
@@ -74,7 +90,7 @@ void moduleTests(){
  {ModuleScan s;ModuleBus b;s.reset(0);s.tick(b,true,true);assert(b.reads.empty()&&b.selects.empty());}
 }
 int main(){
- moduleTests();
+ moduleTests();packSocTests();
  {SettingsV6 old{};old.autoUpdate=1;old.clockAuto=1;old.flip=1;old.rawClient=2;old.writes=1;
   std::strcpy(old.ip,"192.168.10.7");std::strcpy(old.clients[1],"192.168.10.20");
   std::strcpy(old.token,"preserved");std::strcpy(old.updateKey,"obsolete");
