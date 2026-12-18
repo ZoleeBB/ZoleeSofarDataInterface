@@ -1,5 +1,5 @@
 # Zolee Sofar Data Interface
-**v0.4.3-dev · közös ESP32-S3 firmware: HESTORE N16R8 / XIAO + CH343P, kizárólag olvasási tesztjelölt**
+**v0.4.4-dev · közös ESP32-S3 firmware: HESTORE N16R8 / XIAO + CH343P, kizárólag olvasási tesztjelölt**
 
 Felhőmentes, saját USB-alakú csatlakozós adatgyűjtő a SOFAR HYD 10KTL-3PH (G3) inverterhez. Cél: a Solarman LSW3 kiváltása, helyi Modbus TCP és közvetlen Loxone-integráció Synology nélkül. Magyar nyelvű webes diagnosztika, opcionális fehér OLED, saját Bambu P1S-sel nyomtatható ház.
 
@@ -27,7 +27,7 @@ Az első kérés két példánya kb. 4 s különbséggel, majd a mintázat kb. 2
 
 ## Funkciók
 
-| Funkció | v0.4.3-dev |
+| Funkció | v0.4.4-dev |
 |---|---|
 | Modbus TCP → RTU átjáró | FC03 / FC04, unit 1, választható UART profil, 13031/TCP, max. 3 helyi kliens; CH343P, N16R8 UART0 / XIAO UART1, alapból tiltott olvasás |
 | Modbus írás | Nyers FC06/FC16 és minden egyéb író funkció elutasítva |
@@ -39,7 +39,7 @@ Az első kérés két példánya kb. 4 s különbséggel, majd a mintázat kb. 2
 | Internet / AP | Első konfigurációkor nyílt, egy klienses captive portal; mentés után STA; helyi NTP és helyi hitelesített OTA, nincs WAN-kliens |
 | Későbbi | Teljes naplógyűrű, inverter RTC-írás, energiaértékek OLED lapjai |
 
-A v0.4.3-dev mindkét hardverprofilon kikapcsolja a STA modem-sleep módot, és 20 dBm maximális adóteljesítményt kér a rádiótól (a PHY és szabályozási korlátok érvényben maradnak). A hitelesített státuszban látható az RSSI, csatorna, BSSID, a driver által visszaolvasott TX felső határ (nem a pillanatnyi kisugárzott teljesítmény), az energiatakarékosság és az észlelt kapcsolatkiesések száma. A magasabb fogyasztás miatt az inverter USB tápkeretét a helyszíni próba előtt ellenőrizni kell. Az antenna helyzete/árnyékolása szoftverből nem javítható.
+A v0.4.3-dev mindkét hardverprofilon kikapcsolja a STA modem-sleep módot, és 20 dBm maximális adóteljesítményt kér a rádiótól (a PHY és szabályozási korlátok érvényben maradnak). A hitelesített státuszban látható az RSSI, csatorna, BSSID, a driver által visszaolvasott TX felső határ (nem a pillanatnyi kisugárzott teljesítmény), az energiatakarékosság és az észlelt kapcsolatkiesések száma. A v0.4.4-dev javítja a v0.4.3-dev téves rádiós hibajelzését: az Arduino Core 2.x változatlan sleep módnál is false értéket ad, ezért a driver eredményét és a ténylegesen visszaolvasott állapotot ellenőrizzük. A magasabb fogyasztás miatt az inverter USB tápkeretét a helyszíni próba előtt ellenőrizni kell. Az antenna helyzete/árnyékolása szoftverből nem javítható.
 
 A webes konfigurációban választható DHCP vagy statikus /24 IPv4 (statikus esetben nincs átjáró vagy DNS). DHCP esetén a router adhat átjárót; a firmware csak a helyi /24 hálózatban kijelölt numerikus IPv4 címre kezdeményez NTP/OTA kapcsolatot. A routeren tiltsd a logger minden WAN/IPv6 kijáratát és port forward hozzáférését. Az HTTP és a Modbus TCP nem titkosított – csak megbízható elkülönített LAN-on használd. Wi-Fi-jelszó és admin token NVS-ben tárolódik, nincs flash-titkosítás. A nyílt beállító AP csak első használatkor, vagy hitelesített kézi Wi-Fi-reset után indul, sikertelen STA újracsatlakozáskor nem.
 
@@ -122,7 +122,7 @@ A statikus invertervizsgálat 115200 baud CDC inicializálást (8 adatbit, nincs
 
 - Web: válaszd ki a saját megbízható `firmware.bin` fájlt és add meg a kiadásból ellenőrzött SHA-256 értéket. Windows: `Get-FileHash .\firmware.bin -Algorithm SHA256`. A készülék az inaktív app partícióra ír, a teljes méret és SHA-256, valamint az ESP image ellenőrzése után jelöli ki az új boot partíciót. A feltöltéshez admin token kell. Nincs általános automatikus visszagörgetési garancia, az USB szerviz útvonalát őrizd meg.
 - Azonnali és automatikus frissítéshez állíts be **azonos /24 LAN-on** egy HTTP szervert (IPv4 és port), külön 64 kisbetűs hex HMAC kulcsot, valamint az éjféli automatikához helyi NTP-szervert (IPv4). A kód nem fér hozzá a GitHubhoz. A Budapest időzóna szerint 00:00–00:59 között naponta egyszer ellenőriz (érvényes helyi idő, hálózat, nincs függő/zárolt SOC). Ha újabb hitelesített build van, letölti és telepíti.
-- A helyi frissítési kiszolgáló könyvtárának előállítása: a `FW_BUILD` értékkel azonos számot add meg (v0.4.3-dev: 403). Állítsd be a `ZSDI_OTA_KEY` környezeti változót a készüléken megadott kulcsra. `python tools/publish_update.py firmware.bin ota --build 403`; majd például `python -m http.server 8080 --bind 192.168.2.20 --directory ota` (a saját kiszolgáló LAN-IP-jével). A manifest HMAC-SHA256-tal védi a buildszámot, méretet és bináris hash-t. A kulcsot ne tedd repóba. A fájlos OTA kézzel hitelesített hash-t használ; nincs digitális gyártói aláírás / secure boot. Csak általad tesztelt binárist publikálj. Nincs redirect és nincs automatikus downgrade. A manuális telepítésnél a kompatibilitás és verzió a felhasználó felelőssége.
+- A helyi frissítési kiszolgáló könyvtárának előállítása: a `FW_BUILD` értékkel azonos számot add meg (v0.4.4-dev: 404). Állítsd be a `ZSDI_OTA_KEY` környezeti változót a készüléken megadott kulcsra. `python tools/publish_update.py firmware.bin ota --build 404`; majd például `python -m http.server 8080 --bind 192.168.2.20 --directory ota` (a saját kiszolgáló LAN-IP-jével). A manifest HMAC-SHA256-tal védi a buildszámot, méretet és bináris hash-t. A kulcsot ne tedd repóba. A fájlos OTA kézzel hitelesített hash-t használ; nincs digitális gyártói aláírás / secure boot. Csak általad tesztelt binárist publikálj. Nincs redirect és nincs automatikus downgrade. A manuális telepítésnél a kompatibilitás és verzió a felhasználó felelőssége.
 - A frissítés alatt az RTU/Modbus műveletek szünetelnek. Függő SOC-tranzakció és zárolás esetén nem frissít. A firmware letöltése szinkron, ezért rövid ideig a web is nem elérhető.
 
 ### Loxone – közvetlenül

@@ -70,9 +70,11 @@ void applyWiFiRadioProfile(){
  const bool sta=(WiFi.getMode() & WIFI_MODE_STA)!=0;
  bool psOK=true;
  if(sta){
-  const bool sleepSettingOK=WiFi.setSleep(false);
+  // Arduino core 2.x returns false if the requested sleep mode is already set.
+  // Keep the Arduino preference in sync, then check the ESP-IDF setter directly.
+  WiFi.setSleep(false);
   const esp_err_t psResult=esp_wifi_set_ps(WIFI_PS_NONE);
-  psOK=sleepSettingOK&&psResult==ESP_OK;
+  psOK=psResult==ESP_OK;
  }
  const esp_err_t txResult=esp_wifi_set_max_tx_power(80);
  wifiRadioConfigOK=psOK&&txResult==ESP_OK;
@@ -94,7 +96,7 @@ String wifiDiagnostics(){
  s+=",\"wifi_power_save\":";
  s+=psKnown?(ps==WIFI_PS_NONE?"false":"true"):"null";
  s+=",\"wifi_radio_config_ok\":";
- s+=wifiRadioConfigOK?"true":"false";
+ s+=(wifiRadioConfigOK&&psKnown&&ps==WIFI_PS_NONE&&powerKnown)?"true":"false";
  s+=",\"wifi_disconnects\":";
  s+=String(wifiDisconnects);
  return s;
