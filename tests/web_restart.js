@@ -25,6 +25,11 @@ function app(){
 }
 (async()=>{
  let a=app(),checks=0;
+ assert.equal(a.run("modulePresentation({expected:3,active:3,total:3,soc:[0,48,null]}).rows.join(',')"),'0,48,');
+ assert.equal(a.run("modulePresentation({expected:3,active:2,total:3,warning:true,soc:[80,90,100]}).rows.every(v=>v===null)"),true);
+ assert.match(a.run("modulePresentation({expected:3,active:2,total:3,warning:true}).message"),/Figyelem/);
+ assert.equal(a.run("modulePresentation({expected:0}).rows.length"),0);
+ assert.equal(a.run("modulePresentation({expected:4,soc:[65535,-1,101,100]}).rows.join(',')"),',,,100');
  a.context.health=async()=>{assert(a.time()>=30000);return {version:'0.4.5-dev',boot_id:++checks===1?10:11}};
  await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'})");
  assert.equal(a.reloads(),1);assert.equal(checks,2);assert.equal(JSON.parse(a.storage.get('zsdi-restart-token')).token,'example-token');

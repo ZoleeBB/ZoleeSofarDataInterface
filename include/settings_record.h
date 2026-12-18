@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <type_traits>
+#include "modules.h"
 
 // The old NVS blob layout (v2 through v4). Do not alter these fields.
 struct SettingsV4 {
@@ -11,7 +12,8 @@ struct SettingsV4 {
 };
 constexpr uint32_t SETTINGS_V5_MAGIC=0x5a444935;
 constexpr uint32_t SETTINGS_V6_MAGIC=0x5a444936;
-constexpr uint32_t SETTINGS_MAGIC=0x5a444937;
+constexpr uint32_t SETTINGS_V7_MAGIC=0x5a444937;
+constexpr uint32_t SETTINGS_MAGIC=0x5a444938;
 constexpr bool supportedBaud(uint32_t baud){
  return baud==4800||baud==9600||baud==19200||baud==38400||baud==57600||baud==115200;
 }
@@ -36,17 +38,28 @@ struct SettingsV6:SettingsV5 {
  uint8_t flip=0,clockAuto=0,rawClient=0,reserved6=0;
  SettingsV6(){magic=SETTINGS_V6_MAGIC;uart=1;writes=1;}
 };
-struct Settings:SettingsV6 {
+struct SettingsV7:SettingsV6 {
  char gateway[16]{},dns[16]{},netmask[16]="255.255.255.0";
+ SettingsV7(){magic=SETTINGS_V7_MAGIC;}
+};
+struct Settings:SettingsV7 {
+ uint8_t expectedModules=0,reserved7[3]{};
  Settings(){magic=SETTINGS_MAGIC;}
 };
 static_assert(std::is_trivially_copyable<Settings>::value,"NVS record must be trivially copyable");
-static_assert(sizeof(SettingsV4)==336&&sizeof(SettingsV5)==344&&sizeof(SettingsV6)==348&&sizeof(Settings)==396,"NVS ABI");
+static_assert(sizeof(SettingsV4)==336&&sizeof(SettingsV5)==344&&sizeof(SettingsV6)==348&&sizeof(SettingsV7)==396&&sizeof(Settings)==400,"NVS ABI");
 inline void retireLocalUpdate(Settings& next){
  next.autoUpdate=0;
  for(auto& c:next.updateHost)c=0;
  for(auto& c:next.updateKey)c=0;
  next.updatePort=8080;
+}
+inline bool migrateSettings(const SettingsV7& old,Settings& out){
+ if(old.magic!=SETTINGS_V7_MAGIC||!validProfile(old.serial))return false;
+ Settings next{};static_cast<SettingsV7&>(next)=old;next.magic=SETTINGS_MAGIC;
+ // Explicitly disabled on migration, so old Loxone module-selector jobs
+ // can be retired before the embedded monitor takes ownership.
+ out=next;return true;
 }
 inline bool migrateSettings(const SettingsV6& old,Settings& out){
  if(old.magic!=SETTINGS_V6_MAGIC||!validProfile(old.serial))return false;

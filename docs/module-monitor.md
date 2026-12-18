@@ -1,0 +1,31 @@
+# Akkumulátormodulok figyelése
+
+A gateway a minimum-SOC (DOD/EOD konfiguráció) blokkot percenként olvassa automatikusan. A kézi olvasások, SOC-módosítások ellenőrzése és külső Modbus-kérések ettől függetlenek. A konfigurációs gyorsítótár 75 másodperc után elavul.
+
+## Átváltás Loxone PicoC-ről
+
+1. Állítsd le az összes korábbi modulválasztó programot és Modbus-kimenetet; a 36896-os regisztert egyszerre csak egy vezérlő kezelheti (a különálló RTU mastert is beleértve).
+2. A gateway Beállítások / Akkumulátormodulok mezőjében add meg az elvárt aktív modulok számát (0 = kikapcsolva). A 0–16 határ a gateway szoftverének korlátja, nem az inverter támogatott moduljainak igazolása.
+3. A modulválasztó FC16 tranzakcióhoz az inverterírásnak engedélyezettnek kell lennie. Mentsd a beállításokat.
+4. Az újraindulás után ellenőrizd az aktív/összes modulszámot és a modulonkénti SOC értékeket.
+
+OTA migrációkor a korábbi beállítások megmaradnak, a modulfigyelés alapértelmezésben kikapcsolt. Engedélyezett modulfigyelésnél a külső TCP FC06/FC16 kérések a 36896-os regisztert érintő tartományra Busy választ kapnak. Más regiszterek változatlanul elérhetők a meglévő jogosultsági szabályok szerint.
+
+## Modbus műveletek
+
+| Funkció | Regiszter (decimális) | Érték |
+|---|---:|---|
+| FC03 | 24580 | Aktív modulszám |
+| FC03 | 24736 | Összes modulszám |
+| FC16 | 36896 | Egy regiszter, 0, 256, 512… |
+| FC03 | 36986 | Kiválasztott modul SOC, 0–100 egész százalék |
+
+A mérési kör indulása kétpercenként történik. Sikeres modulválasztó nyugta után 22 másodperc várakozás, majd SOC-olvasás következik. A várakozás nem blokkolja a többi műveletet, az RTU tranzakciók sorosak. Ha egy kör 120 másodpercnél tovább tart, az új kör csak az előző befejezése után indul. Sikertelen választás vagy érvénytelen SOC esetén az érintett érték hiányzó (nem 0%).
+
+Ha az aktív modulszám eltér az elvárttól, vagy az összes modulszám kisebb az aktívnál, a gateway figyelmeztet és nem rendel bizonytalan SOC-értékeket a modulokhoz. A következő mérési körben újra ellenőrzi a darabszámokat. Az OLED és a webfelület a RAM-ban tárolt eredményeket jeleníti meg; a kijelzés nem indít extra Modbus-tranzakciókat.
+
+## API
+
+A hitelesített `GET /api/status` és a napló `state` objektumában a `modules` mező tartalmazza az `expected`, `active`, `total`, `warning`, `scanning`, `result`, `soc` adatokat. A `soc` tömb nullás indexe az első modul; `null` jelentése hiányzó vagy elavult mérés, a 0 érvényes százalékérték. A hosszú mérési körök és a frissességi idő dinamikusan követik a konfigurált modulszámot.
+
+A `/api/settings` oldalon az `expectedModules` egész szám a konfiguráció része.

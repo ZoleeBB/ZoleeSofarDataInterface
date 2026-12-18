@@ -4,6 +4,8 @@
 #include "link_policy.h"
 #include "settings_record.h"
 #include "network_policy.h"
+#include "modules.h"
+#include <vector>
 #include "ota_policy.h"
 #include <cstring>
 #include "soc.h"
@@ -25,7 +27,54 @@ struct Storage {
 Block original(){Block b{};b[DI]=75;b[EI]=90;return b;}
 void step(Soc& s,Bus& b,Storage& st){b.t+=20000;s.tick(b.t,b,st,1,0);}
 void finish(Soc& s,Bus& b,Storage& st){for(int i=0;i<20&&s.busy();i++)step(s,b,st);}
+struct ModuleBus {
+ uint32_t t=0,lastSelectedAt=0;uint16_t active=3,total=3;
+ uint8_t selected=0;int failIndex=-1;uint16_t failAddress=0;
+ std::vector<uint16_t> selects,reads;
+ uint32_t now()const{return t;}
+ bool selectModule(uint8_t i){selects.push_back(selectorValue(i));selected=i;lastSelectedAt=t+=100;return i!=failIndex;}
+ bool readModule(uint16_t address,uint16_t& value){
+  reads.push_back(address);if(address==failAddress)return false;
+  if(address==MODULE_ACTIVE)value=active;
+  else if(address==MODULE_TOTAL)value=total;
+  else {assert(address==MODULE_SOC&&uint32_t(t-lastSelectedAt)>=MODULE_SETTLE_MS);value=selected==0?0:selected==1?48:100;}
+  return true;
+ }
+};
+void moduleTests(){
+ static_assert(BATTERY_POLL_MS==60000&&BATTERY_FRESH_MS>BATTERY_POLL_MS&&LINK_FRESH_MS>BATTERY_POLL_MS);
+ static_assert(selectorOverlap(MODULE_SELECT,1)&&selectorOverlap(MODULE_SELECT-1,2)&&!selectorOverlap(MODULE_SELECT-1,1)&&!selectorOverlap(MODULE_SELECT+1,1));
+ static_assert(moduleCountAllowed(0)&&moduleCountAllowed(16)&&!moduleCountAllowed(17));
+ {SettingsV7 old;std::strcpy(old.token,"example");old.autoUpdate=1;old.clockAuto=1;std::strcpy(old.gateway,"10.0.0.1");std::strcpy(old.dns,"10.0.0.2");Settings n;
+  assert(migrateSettings(old,n)&&n.expectedModules==0&&n.autoUpdate&&n.clockAuto&&!strcmp(n.token,old.token)&&!strcmp(n.gateway,old.gateway)&&!strcmp(n.dns,old.dns));}
+ {ModuleScan s;ModuleBus b;s.reset(3);
+  s.tick(b,true,true);s.tick(b,true,true);
+  for(unsigned i=0;i<3;i++){
+   s.tick(b,true,true);const size_t reads=b.reads.size();
+   b.t+=MODULE_SETTLE_MS-1;s.tick(b,true,true);assert(b.reads.size()==reads);
+   b.t++;s.tick(b,false,true);assert(b.reads.size()==reads);s.tick(b,true,true);
+   assert(s.sampleFresh(i,b.t)&&s.samples[i].soc==(i==0?0:i==1?48:100));
+  }
+  assert(!s.scanning()&&!strcmp(s.result,"complete")&&(b.selects==std::vector<uint16_t>{0,256,512}));
+  b.t=119999;s.tick(b,true,true);assert(b.reads.size()==5);
+  b.t=120000;s.tick(b,true,true);assert(b.reads.back()==MODULE_ACTIVE&&s.scanning());
+  b.active=2; // atomic count pair remains previous until total is read
+  assert(s.active==3);
+  s.offline();assert(!s.sampleFresh(0,b.t)&&!s.countsFresh(b.t));s.tick(b,true,true);s.tick(b,true,true);
+  assert(s.mismatch(b.t)&&!s.scanning()&&!strcmp(s.result,"count_mismatch"));
+ }
+ {ModuleScan s;ModuleBus b;s.reset(3);s.tick(b,true,false);s.tick(b,true,false);assert(b.selects.empty()&&!strcmp(s.result,"selector_disabled"));}
+ {ModuleScan s;ModuleBus b;b.failAddress=MODULE_ACTIVE;s.reset(3);s.tick(b,true,true);s.tick(b,true,true);assert(b.selects.empty()&&!s.countsFresh(b.t));}
+ {ModuleScan s;ModuleBus b;b.failIndex=0;s.reset(3);s.tick(b,true,true);s.tick(b,true,true);s.tick(b,true,true);assert(b.reads.size()==2&&!s.sampleFresh(0,b.t)&&s.index==1);
+  s.tick(b,true,true);b.t+=MODULE_SETTLE_MS;s.tick(b,true,true);assert(s.sampleFresh(1,b.t));}
+ {ModuleScan s;ModuleBus b;b.t=0xfffff000u;b.active=b.total=6;s.reset(6);
+  s.tick(b,true,true);s.tick(b,true,true);
+  for(unsigned i=0;i<6;i++){s.tick(b,true,true);b.t+=MODULE_SETTLE_MS;s.tick(b,true,true);}
+  assert(b.selects.size()==6&&!s.scanning()&&s.sampleFresh(5,b.t));s.tick(b,true,true);assert(s.scanning()&&b.selects.size()==6);}
+ {ModuleScan s;ModuleBus b;s.reset(0);s.tick(b,true,true);assert(b.reads.empty()&&b.selects.empty());}
+}
 int main(){
+ moduleTests();
  {SettingsV6 old{};old.autoUpdate=1;old.clockAuto=1;old.flip=1;old.rawClient=2;old.writes=1;
   std::strcpy(old.ip,"192.168.10.7");std::strcpy(old.clients[1],"192.168.10.20");
   std::strcpy(old.token,"preserved");std::strcpy(old.updateKey,"obsolete");
