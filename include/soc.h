@@ -18,13 +18,14 @@ enum class Stage {Idle,First,Second,Send,Verify,Locked,ReviewFirst,ReviewSecond}
 class Soc {
 public:
  Stage stage=Stage::Idle; Journal j{}; Block draft{},expected{},command{},review{};
- int requested=0; unsigned attempt=0,consecutive=0; uint32_t due=0;
+ int requested=0; bool trial=false; unsigned attempt=0,consecutive=0; uint32_t due=0;
  const char* result="idle";
  bool busy()const{return stage!=Stage::Idle&&stage!=Stage::Locked;}
  bool locked()const{return stage==Stage::Locked;}
  void lock(const char* why){stage=Stage::Locked;result=why;}
  bool enqueue(int soc,uint32_t now){if(stage!=Stage::Idle||soc<10||soc>99)return false;
-  requested=soc;stage=Stage::First;due=now;attempt=0;result="precheck";return true;}
+  requested=soc;trial=false;stage=Stage::First;due=now;attempt=0;result="precheck";return true;}
+ bool enqueueTrial(uint32_t now){if(!enqueue(TRIAL_MIN_SOC,now))return false;trial=true;return true;}
  bool reconcile(uint32_t now){if(!locked())return false;stage=Stage::ReviewFirst;due=now;result="review";return true;}
  // Bus and Storage are small interfaces tested with deterministic fakes. All operations serialized.
  template<class Bus,class Storage> void tick(uint32_t now,Bus& bus,Storage& store,uint8_t unit,uint16_t id){
@@ -33,6 +34,7 @@ public:
   switch(stage){
   case Stage::First:
    if(!bus.read(data)){if(++attempt<3){due=now+(attempt==1?2000:5000);return;}stage=Stage::Idle;result="precheck_timeout";return;}
+   if(trial&&!trialBaseline(data,id)){stage=Stage::Idle;result="trial_baseline_mismatch";return;}
    if(!target(data,id,requested,expected,command)){stage=Stage::Idle;result="profile_mismatch";return;}
    draft=data;stage=Stage::Second;attempt=0;due=now+1000;return;
   case Stage::Second:

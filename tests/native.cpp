@@ -88,6 +88,24 @@ int main(){
  {Soc s;Bus b;Storage st;b.b=base;s.enqueue(30,0);step(s,b,st);step(s,b,st);step(s,b,st);b.b[4]=2;finish(s,b,st);assert(s.locked()&&b.writes==1);}
  {Soc s;Bus b;Storage st;b.b=base;b.readable=false;s.enqueue(30,0);finish(s,b,st);assert(!s.locked()&&!b.writes);}
  {Soc s;Bus b;Storage st;b.b=base;st.canFinish=false;s.enqueue(30,0);finish(s,b,st);assert(s.locked()&&st.pending&&b.writes==1);}
+ // Bounded live trial: exact baseline, only DOD 50 -> 45 and transient CTRL 1.
+ assert(trialBaseline(TRIAL_BEFORE,0)&&!trialBaseline(TRIAL_BEFORE,1));
+ Block trialExpected{},trialWrite{};
+ assert(target(TRIAL_BEFORE,0,TRIAL_MIN_SOC,trialExpected,trialWrite));
+ assert(TRIAL_MIN_SOC==55&&trialExpected[DI]==45&&trialExpected[EI]==90&&trialWrite[CI]==1);
+ assert(trialCommand(trialWrite,0)&&!trialCommand(trialExpected,0)&&!trialCommand(trialWrite,1));
+ for(size_t i=0;i<N;i++){Block changed=TRIAL_BEFORE;changed[i]^=1;assert(!trialBaseline(changed,0));}
+ for(size_t i=0;i<N;i++){Block changed=trialWrite;changed[i]^=1;assert(!trialCommand(changed,0));}
+ {uint8_t ack[]={1,16,0x10,0x44,0,0x13,0,0};appendCrc(ack,6);RtuRx a(rx,1,16,19);for(auto b:ack)a.push(b);
+  assert(a.valid()&&writeAck(rx,a.n,1));ack[5]=0x12;appendCrc(ack,6);assert(!writeAck(ack,sizeof ack,1));}
+ {Soc s;Bus b;Storage st;b.b=TRIAL_BEFORE;assert(s.enqueueTrial(0));finish(s,b,st);
+  assert(b.writes==1&&b.b==trialExpected&&!s.locked()&&!st.pending&&!std::strcmp(s.result,"verified"));}
+ {Soc s;Bus b;Storage st;b.b=base;assert(s.enqueueTrial(0));finish(s,b,st);
+  assert(!b.writes&&!st.pending&&!std::strcmp(s.result,"trial_baseline_mismatch"));}
+ {Soc s;Bus b;Storage st;b.b=TRIAL_BEFORE;assert(s.enqueueTrial(0));step(s,b,st);b.b[8]^=1;finish(s,b,st);
+  assert(!b.writes&&!st.pending&&!std::strcmp(s.result,"configuration_changed"));}
+ {Soc s;Bus b;Storage st;b.b=TRIAL_BEFORE;b.apply=false;b.ack=0;assert(s.enqueueTrial(0));finish(s,b,st);
+  assert(s.locked()&&st.pending&&b.writes==1);}
  std::cout<<"Protocol / SOC safety tests passed\n";
 }
 

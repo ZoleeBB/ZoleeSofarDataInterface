@@ -2,6 +2,8 @@
 #include <driver/uart.h>
 #include <esp_log.h>
 #include <esp_system.h>
+#include <esp_sntp.h>
+#include <atomic>
 #include "board_profile.h"
 #include "led_status.h"
 #if defined(ZSDI_BOARD_N16R8)
@@ -40,6 +42,8 @@ bool uartReady=false,probeActive=false,probePassed=false,hasProbed=false;
 uint32_t onlineSince=0,lastProbe=0,uartChangedAt=0;
 String lastPair="null",lastTxHex="-",lastRxHex="-",lastLinkResult="Not tested";
 bool lastSent=false;
+String trialTxHex="-",trialRxHex="-",trialWriteResult="Not sent",trialAttemptTime="null";
+bool trialWriteSent=false;
 uint32_t discardedRx=0;
 uint8_t startupRx[256]{};size_t startupRxStored=0;
 uint32_t startupRxTotal=0,startupRxFirstMs=0,startupRxLastMs=0;
@@ -53,6 +57,24 @@ uint32_t tryStart=0,rebootAt=0;
 String setupToken,setupMessage,otaResult="Nincs frissites";
 ImageWriter uploaded;bool uploadOK=false,uploadAuthorized=false;String uploadSHA;uint32_t uploadAt=0;
 bool updateRequested=false,ntpStarted=false,otaDownloading=false;
+std::atomic<uint32_t> ntpLastSyncEpoch{0};
+void ntpSyncNotification(struct timeval* tv){
+ if(tv&&tv->tv_sec>1700000000)ntpLastSyncEpoch.store(uint32_t(tv->tv_sec));
+}
+String localTimestamp(time_t t){
+ if(t<=1700000000)return "null";
+ struct tm local{};char out[40]{};
+ if(!localtime_r(&t,&local)||!strftime(out,sizeof out,"%Y-%m-%dT%H:%M:%S%z",&local))return "null";
+ return String("\"")+out+"\"";
+}
+String clockDiagnostics(){
+ const uint32_t last=ntpLastSyncEpoch.load();
+ String s=",\"ntp_server\":\"";s+=cfg.ntp;s+="\",\"ntp_started\":";s+=ntpStarted?"true":"false";
+ s+=",\"ntp_synced\":";s+=last?"true":"false";
+ s+=",\"ntp_last_sync\":";s+=last?localTimestamp(time_t(last)):String("null");
+ s+=",\"device_time\":";s+=last?localTimestamp(time(nullptr)):String("null");
+ return s;
+}
 uint32_t lastAutoDay=0;
 z::Soc soc;
 Adafruit_SSD1306 oled(128,64,&Wire,-1);
@@ -139,6 +161,31 @@ bool initUART(){
 }
 bool commissioned(){return configured&&uartReady&&cfg.uart!=0;}
 bool writeEnabled(){return RTU_WRITE_TESTED && commissioned() && cfg.writes && storageReady && !soc.locked() && !maintenance();}
+bool trialSupported(){return RTU_WRITE_TRIAL&&Z_BATTERY_ID==0;}
+bool trialHardwareReady(){
+ return trialSupported()&&commissioned()&&online&&WiFi.status()==WL_CONNECTED&&
+ cfg.serial.baud==115200&&cfg.serial.stop==15&&!cfg.writes&&storageReady&&!maintenance()&&!probeActive;
+}
+bool trialUsed(){return storageReady&&prefs.isKey("last");}
+bool trialAvailable(){
+ return trialHardwareReady()&&!soc.busy()&&!soc.locked()&&!prefs.isKey("pending")&&!trialUsed()&&
+ cacheValid&&uint32_t(millis()-cacheAt)<15000&&z::trialBaseline(cached,Z_BATTERY_ID);
+}
+bool trialSendAuthorized(){
+ if(!trialHardwareReady()||!soc.trial||soc.stage!=z::Stage::Send||trialUsed()||
+    !z::trialBaseline(soc.j.before,Z_BATTERY_ID)||!soc.j.valid(UNIT,Z_BATTERY_ID)||
+    !z::trialCommand(soc.command,Z_BATTERY_ID))return false;
+ z::Block expected=soc.command;expected[z::CI]=0;if(soc.j.expected!=expected)return false;
+ z::Journal saved{};
+ return prefs.getBytesLength("pending")==sizeof saved&&
+  prefs.getBytes("pending",&saved,sizeof saved)==sizeof saved&&saved.valid(UNIT,Z_BATTERY_ID)&&
+  saved.before==soc.j.before&&saved.expected==soc.j.expected;
+}
+bool trialFrameAllowed(const uint8_t* req,size_t len){
+ if(!trialSendAuthorized())return false;
+ uint8_t expected[64];const size_t n=z::writeFrame(expected,UNIT,soc.command);
+ return n==len&&std::equal(expected,expected+n,req);
+}
 bool lan(IPAddress ip){
  if(!online||!privateIP(ip)||ip==configuredIP)return false;
  for(int i=0;i<4;i++)if((ip[i]&mask[i])!=(configuredIP[i]&mask[i]))return false;
@@ -213,7 +260,8 @@ public:
   sent=false;invalid=false;
   if(!configured||!uartReady||!online||WiFi.status()!=WL_CONNECTED||maintenance()||len<8)return 0;
   if(!readAllowed(commissioned(),probeActive,req[1],z::be(req+2),z::be(req+4))&&
-     (!RTU_WRITE_TESTED||!commissioned()||probeActive||req[1]!=16)){invalid=true;return 0;}
+     (!RTU_WRITE_TESTED||!commissioned()||probeActive||req[1]!=16)&&
+     !trialFrameAllowed(req,len)){invalid=true;return 0;}
   while(uint32_t(millis()-lastExchangeEnd)<40){serviceLED();delay(1);}
   uint32_t quiet=millis(),start=quiet;
   while(uint32_t(millis()-quiet)<40){
@@ -254,10 +302,15 @@ public:
  }
  bool read(z::Block& b){bool ok=readRegs(3,z::START,z::N,b.data())==0;cacheValid=ok;if(ok){cached=b;cacheAt=millis();}return ok;}
  int write(const z::Block& b){
-  if(!RTU_WRITE_TESTED||!commissioned()||!cfg.writes||!storageReady)return -1;
+  const bool trialOK=trialSendAuthorized()&&z::trialCommand(b,Z_BATTERY_ID);
+  if(!(RTU_WRITE_TESTED&&commissioned()&&cfg.writes&&storageReady)&&!trialOK)return -1;
   cacheValid=false;uint8_t q[64],r[256];bool sent,invalid;
-  size_t n=exchange(q,z::writeFrame(q,UNIT,b),r,15000,sent,invalid);
+  const size_t qlen=z::writeFrame(q,UNIT,b);
+  if(trialOK){trialTxHex=hexFrame(q,qlen);trialRxHex="-";trialWriteSent=false;trialWriteResult="Attempting";trialAttemptTime=ntpLastSyncEpoch.load()?localTimestamp(time(nullptr)):String("null");}
+  size_t n=exchange(q,qlen,r,15000,sent,invalid);
   bool ack=sent&&!invalid&&n&&z::writeAck(r,n,UNIT);stopActivity(!ack);
+  if(trialOK){trialWriteSent=sent;trialRxHex=hexFrame(r,n);
+   trialWriteResult=!sent?"Not sent or partial TX":invalid?"Invalid reply":!n?"No ACK":ack?"CRC OK":"Invalid ACK";}
   if(!sent||invalid)return -1;
   if(!n)return 0;
   return ack?1:-1;
@@ -303,10 +356,18 @@ String state(){
  s+=",\"startup_rx_last_ms\":";s+=String(startupRxLastMs);
  s+=",\"startup_rx_truncated\":";s+=startupRxTotal>startupRxStored?"true":"false";
 
+ s+=",\"trial_supported\":";s+=trialSupported()?"true":"false";
+ s+=",\"trial_available\":";s+=trialAvailable()?"true":"false";
+ s+=",\"trial_used\":";s+=trialUsed()?"true":"false";
+ s+=",\"trial_write_sent\":";s+=trialWriteSent?"true":"false";
+ s+=",\"trial_write_tx\":\"";s+=trialTxHex;s+="\"";
+ s+=",\"trial_write_rx\":\"";s+=trialRxHex;s+="\"";
+ s+=",\"trial_write_result\":\"";s+=trialWriteResult;s+="\"";
+ s+=",\"trial_attempt_time\":";s+=trialAttemptTime;
  s+=",\"writes_enabled\":";s+=writeEnabled()?"true":"false";s+=",\"pending\":";s+=(soc.busy()||soc.locked())?"true":"false";
  s+=",\"locked\":";s+=soc.locked()?"true":"false";s+=",\"result\":\"";s+=soc.result;s+="\"";
  s+=",\"uptime\":";s+=String(millis()/1000);
- s+=wifiDiagnostics();
+ s+=wifiDiagnostics();s+=clockDiagnostics();
  s+=",\"ok\":";s+=String(successful);s+=",\"errors\":";s+=String(failed);
  if(cacheValid&&millis()-cacheAt<15000&&z::validBlock(cached,Z_BATTERY_ID)){s+=",\"soc\":";s+=String(100-cached[z::DI]);s+=",\"dod\":";s+=String(cached[z::DI]);s+=",\"eod\":";s+=String(cached[z::EI]);}else s+=",\"soc\":null,\"dod\":null";
  s+=",\"fresh\":";s+=(cacheValid&&uint32_t(millis()-cacheAt)<15000)?"true":"false";s+="}";return s;
@@ -349,6 +410,10 @@ void setupHTTP(){
   if(storageReady&&prefs.isKey("pending")){z::Journal j;if(prefs.getBytes("pending",&j,sizeof j)==sizeof j&&j.valid(UNIT,Z_BATTERY_ID)){s+=",\"before\":"+blockJson(j.before)+",\"expected\":"+blockJson(j.expected);}else s+=",\"journal_error\":true";}
   Receipt rec{};if(storageReady&&prefs.getBytesLength("last")==sizeof rec&&prefs.getBytes("last",&rec,sizeof rec)==sizeof rec&&rec.record.valid(UNIT,Z_BATTERY_ID)){s+=",\"last_expected\":"+blockJson(rec.record.expected);s+=",\"last_before\":"+blockJson(rec.record.before);s+=",\"last_applied\":";s+=rec.applied?"true":"false";}
   json(200,s+"}");});
+ web.on("/api/soc/trial",HTTP_POST,[]{if(!auth())return;
+  if(web.arg("confirmed")!="YES"||!trialAvailable()||!soc.enqueueTrial(millis())){json(409,state());return;}
+  json(202,state());
+ });
  web.on("/api/soc",HTTP_POST,[]{if(!auth())return;int v;String val=web.arg("value");
   if(!z::socText(val.c_str(),v)){json(400,"{\"error\":\"integer 10..99 required\"}");return;}
   if(!writeEnabled()||!soc.enqueue(v,millis())){json(409,state());return;}json(202,state());});
@@ -473,10 +538,10 @@ bool networkConfigured=false;
 void tickUpdates(){
  if(!online)return;
  IPAddress ntp,host;bool localTime=*cfg.ntp&&localIP(cfg.ntp,ntp)&&lan(ntp);
- if(localTime&&!ntpStarted){configTzTime("CET-1CEST,M3.5.0,M10.5.0/3",cfg.ntp);ntpStarted=true;}
+ if(localTime&&!ntpStarted){sntp_set_time_sync_notification_cb(ntpSyncNotification);configTzTime("CET-1CEST,M3.5.0,M10.5.0/3",cfg.ntp);ntpStarted=true;}
  if(cfg.autoUpdate&&localTime&&!maintenance()&&safeOTA()){
   time_t now=time(nullptr);struct tm t{};
-  if(now>1700000000&&localtime_r(&now,&t)&&t.tm_hour==0){
+  if(ntpLastSyncEpoch.load()!=0&&now>1700000000&&localtime_r(&now,&t)&&t.tm_hour==0){
    uint32_t day=(t.tm_year+1900)*1000+t.tm_yday;
    if(day!=lastAutoDay&&settingsStore.putUInt("otaDay",day)==sizeof(uint32_t)){lastAutoDay=day;updateRequested=true;}
   }

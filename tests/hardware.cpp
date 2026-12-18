@@ -1,3 +1,4 @@
+#include "version.h"
 #include <cassert>
 #include <cstring>
 #include "board_profile.h"
@@ -30,3 +31,9 @@ int main(){
  }
  match.reset();assert(!match.found());
 }
+
+#if defined(ZSDI_BOARD_N16R8)
+static_assert(RTU_WRITE_TRIAL&&!RTU_WRITE_TESTED,"Only the bounded N16R8 write trial is compiled in");
+#else
+static_assert(!RTU_WRITE_TRIAL&&!RTU_WRITE_TESTED,"XIAO must remain read-only");
+#endif
