@@ -84,6 +84,7 @@ uint32_t lastPoll=0,lastOLED=0,lastReconnect=0,lastBusOK=0,lastExchangeEnd=0,cac
 bool hasBusOK=false;
 z::Block cached{};
 z::ModuleScan moduleScan;
+z::PackSocPoll packSoc;
 bool cacheValid=false;
 IPAddress configuredIP,mask,allowed,allowed2,allowed3;
 uint32_t successful=0, failed=0;
@@ -137,7 +138,7 @@ void clearLinkEvidence(){
  lastBusOK=cacheAt=discardedRx=successful=failed=0;
  lastTxHex=lastRxHex="-";lastLinkResult="No data";
  lastExchangeEnd=millis();lastPoll=lastExchangeEnd-BATTERY_POLL_MS;
- moduleScan.reset(cfg.expectedModules);
+ moduleScan.reset(cfg.expectedModules);packSoc.reset();
 }
 bool initUART(){
  uartReady=false;
@@ -262,7 +263,7 @@ public:
  }
  bool read(z::Block& b){bool ok=readRegs(3,z::START,z::N,b.data())==0;cacheValid=ok;if(ok){cached=b;cacheAt=millis();}return ok;}
  bool readModule(uint16_t address,uint16_t& value){
-  if(address!=z::MODULE_ACTIVE&&address!=z::MODULE_TOTAL&&address!=z::MODULE_SOC)return false;
+  if(address!=z::MODULE_ACTIVE&&address!=z::MODULE_TOTAL&&address!=z::MODULE_SOC&&address!=z::PACK_SOC)return false;
   return readRegs(3,address,1,&value)==0;
  }
  bool selectModule(uint8_t index){
@@ -418,6 +419,7 @@ String moduleState(){
  String s="{\"expected\":"+String(unsigned(moduleScan.expected));
  s+=",\"active\":";s+=moduleScan.countsFresh(now)?String(long(moduleScan.active)):String("null");
  s+=",\"total\":";s+=moduleScan.countsFresh(now)?String(long(moduleScan.total)):String("null");
+ s+=",\"pack_soc\":";s+=packSoc.fresh(now)?String(int(packSoc.sample.soc)):String("null");
  s+=",\"warning\":";s+=(moduleScan.mismatch(now)||moduleScan.incompatible(now))?"true":"false";
  s+=",\"scanning\":";s+=moduleScan.scanning()?"true":"false";
  s+=",\"result\":\"";s+=moduleScan.result;s+="\",\"soc\":[";
@@ -766,7 +768,7 @@ void loop(){
  if(connected){configuredIP=WiFi.localIP();mask=WiFi.subnetMask();connected=net::host(networkValue(configuredIP),networkValue(mask));
   allowed=allowed2=allowed3=IPAddress(0,0,0,0);allowed.fromString(cfg.clients[0]);allowed2.fromString(cfg.clients[1]);allowed3.fromString(cfg.clients[2]);}
  if(connected&&!online){applyWiFiRadioProfile();lastPoll=millis()-BATTERY_POLL_MS;}
- if(!connected&&online){++wifiDisconnects;moduleScan.offline();}
+ if(!connected&&online){++wifiDisconnects;moduleScan.offline();packSoc.reset();}
  online=connected;serviceLED();
  if(online&&!services){tcp.begin();web.begin();services=true;}
  if(!online&&services){for(auto &c:clients)reset(c);tcp.end();web.stop();services=false;ntpStarted=false;}
@@ -780,7 +782,11 @@ void loop(){
   if(!soc.busy())tickClock();
  }
  if(online&&commissioned()&&!operationBusy()&&!maintenance()&&millis()-lastPoll>=BATTERY_POLL_MS){lastPoll=millis();bus.read(cached);}
- if(online&&commissioned())moduleScan.tick(bus,!operationBusy()&&!maintenance(),writeEnabled()&&!clockLocked&&!prefs.isKey("pending"));
+ if(online&&commissioned()){
+  const bool idle=!operationBusy()&&!maintenance();
+  packSoc.tick(bus,idle);
+  moduleScan.tick(bus,idle,writeEnabled()&&!clockLocked&&!prefs.isKey("pending"));
+ }
  if(millis()-lastOLED>=1000){lastOLED=millis();display();}
  serviceLED();delay(2);
 }

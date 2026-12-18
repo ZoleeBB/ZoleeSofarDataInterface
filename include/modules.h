@@ -24,6 +24,26 @@ struct ModuleSample {
  uint32_t at=0;
  bool fresh(uint32_t now,uint32_t ttl) const{return soc>=0&&uint32_t(now-at)<ttl;}
 };
+// The inverter's battery-pack SOC is independent of the selected module.
+// FC03 only; no selector writes or configuration changes.
+constexpr uint16_t PACK_SOC=1544;
+constexpr uint32_t PACK_SOC_POLL_MS=120000,PACK_SOC_FRESH_MS=150000;
+struct PackSocPoll {
+ ModuleSample sample{};
+ uint32_t attemptedAt=0;
+ bool attempted=false;
+ void reset(){*this=PackSocPoll{};}
+ bool fresh(uint32_t now)const{return sample.fresh(now,PACK_SOC_FRESH_MS);}
+ template<class Bus> void tick(Bus& bus,bool busIdle){
+  if(!busIdle)return;
+  const uint32_t now=bus.now();
+  if(attempted&&uint32_t(now-attemptedAt)<PACK_SOC_POLL_MS)return;
+  attempted=true;attemptedAt=now;uint16_t value=0;
+  if(bus.readModule(PACK_SOC,value)&&value<=100){
+   sample.soc=int16_t(value);sample.at=bus.now();
+  }else sample=ModuleSample{};
+ }
+};
 struct ModuleScan {
  uint8_t expected=0,index=0;
  int32_t active=-1,total=-1,pendingActive=-1;
