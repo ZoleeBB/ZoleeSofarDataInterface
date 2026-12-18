@@ -29,3 +29,5 @@ Ha az aktív modulszám eltér az elvárttól, vagy az összes modulszám kisebb
 A hitelesített `GET /api/status` és a napló `state` objektumában a `modules` mező tartalmazza az `expected`, `active`, `total`, `warning`, `scanning`, `result`, `soc` adatokat. A `soc` tömb nullás indexe az első modul; `null` jelentése hiányzó vagy elavult mérés, a 0 érvényes százalékérték. A hosszú mérési körök és a frissességi idő dinamikusan követik a konfigurált modulszámot.
 
 A `/api/settings` oldalon az `expectedModules` egész szám a konfiguráció része.
+
+A kezdőoldal RGB LED-jelmagyarázata statikus, a helyi hálózatról admin token nélkül is megtekinthető. A tényleges inverteradatok és vezérlési műveletek hitelesítése változatlan.

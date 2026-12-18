@@ -11,6 +11,15 @@ for(const [name,period] of Object.entries({wifi:1000,rtu:1000,waiting:2000,setup
  assert(html.includes('@keyframes led-'+name+'{'));
 }
 assert(html.includes('prefers-reduced-motion:reduce'));
+// The colour legend is public static HTML, separate from authenticated status.
+const publicLegend=html.match(/<section class="wide" id="ledHelp">([\s\S]*?)<\/section>/);
+assert(publicLegend&&publicLegend[1].includes('<details class="led-help" open>'));
+assert.equal((publicLegend[1].match(/data-led="/g)||[]).length,modes.length);
+assert(html.indexOf('id="ledHelp"')<html.indexOf('id="overview"'));
+const firmware=fs.readFileSync(require('node:path').join(__dirname,'../src/main.cpp'),'utf8');
+const rootRoute=firmware.match(/web\.on\("\/",HTTP_GET,[^\n]+/);
+assert(rootRoute&&rootRoute[0].includes('send_P(200,"text/html",PAGE)')&&!rootRoute[0].includes('auth()'));
+
 function app(){
  let now=0,reloads=0,els=new Map(),storage=new Map(),buttons=[{disabled:false},{disabled:true}];
  const messages=[];
