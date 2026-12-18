@@ -15,7 +15,7 @@ A konkrét SOFAR HYD 10KTL-3PH + BTS5K rendszeren 2026-12-18-án az N16R8 CH343P
 
 ## Webes kezelés
 
-Nyisd meg a logger IP-címét a 8095-ös porton, pl. `http://192.168.2.7:8095/`. Add meg a setupkor generált admin tokent. Áttekintés, minimum SOC, inverteróra, hálózat, Modbus kliensjogok, OLED fényerő/180° forgatás, UART, NTP, napló és OTA kezelhető. A státusz 5 másodpercenként frissül. Az újraindításokat 30 s után ellenőrzi a böngésző; a mentett IP/token/kliensek/OTA adatok megmaradnak a 0.4.6-dev verzióról migrálva. A 115200/8N1.5 profilú, igazolt N16R8 konfigurációban az SOC-írás automatikusan engedélyezett, nyers Modbus-írás és napi óraszinkron külön opt-in.
+Nyisd meg a logger IP-címét a 8095-ös porton, pl. `http://192.168.2.7:8095/`. Add meg a setupkor generált admin tokent. Áttekintés, minimum SOC, inverteróra, hálózat, Modbus kliensjogok, OLED fényerő/180° forgatás, UART, NTP, napló és OTA kezelhető. A státusz 5 másodpercenként frissül. Az újraindításokat 30 s után ellenőrzi a böngésző; a mentett IP/token/kliensek megmaradnak a 0.4.6-dev verzióról migrálva. A 115200/8N1.5 profilú, igazolt N16R8 konfigurációban az SOC-írás automatikusan engedélyezett, nyers Modbus-írás és napi óraszinkron külön opt-in.
 
 **SOC:** 10–99 egész százalék (az EOD további korlátot határoz meg). SOC itt a beállított minimum, nem a mért töltöttség! Két friss, teljes 19 regiszteres olvasás, változatlan többi paraméter, csak DOD és átmeneti control módosítása. Egy FC16, tartós mentés előtte, két teljes visszaolvasás utána. Már beállított értéknél nincs FC16. Bizonytalan írásnál nincs automatikus újraküldés; a zárolás csak ellenőrzéssel oldható.
 
@@ -25,7 +25,7 @@ Nyisd meg a logger IP-címét a 8095-ös porton, pl. `http://192.168.2.7:8095/`.
 
 ## Modbus TCP (13031, unit 1)
 
-- Legfeljebb 3 megadott, helyi /24 hálózati IPv4-cím engedélyezett, 3 kapcsolat.
+- Legfeljebb 3 megadott, konfigurált helyi alhálózati IPv4-cím engedélyezett, 3 kapcsolat.
 - FC03/FC04: bármely cím 0–65535, 1–125 egymást követő regiszter; az inverter az érvénytelen/nem támogatott címekre hibát küldhet.
 - FC06: egy, FC16: 1–123 egymás melletti holding regiszter nyers írása. Külön válaszd ki **egyet** a három megadott Modbus kliensből írásra, és engedélyezd az inverterírást. Alapból nincs nyers írási jogosultság. Nincs regiszterlista-szűrés, a kliens felel a cím és érték helyességéért. Ez nem igazolja az inverter által támogatott címeket vagy írási parancsokat.
 - A nyers írási nyugta nem jelenti az érték alkalmazásának ellenőrzését. Végezzen a kliens olvasást. Nem ismétlünk automatikusan; timeout esetén az állapotot ellenőrizd. Az üzemi és hálózatvédelmi paramétereket ne módosítsd jogosultság és gyártói eljárás nélkül. Webes SOC/RTC tranzakció és zárolás közben a nyers írás tiltott. A TCP és helyi műveletek sorosítottak; aktív beállítási művelet közben Busy kivétel lehetséges.
@@ -53,6 +53,16 @@ HTTP 202 = sorba állítva, nem igazolt írás. `/api/status` result=verified va
 ## Telepítés
 
 A [Releases](https://github.com/ZoleeBB/ZoleeSofarDataInterface/releases) oldalon az N16R8 OTA .bin és SHA256SUMS.txt. Meglévő rendszeren a webes OTA-t használd, ne az első flash ZIP-et. A partíciótábla változatlan, így a beállítások megmaradnak. Az első telepítéshez a ZIP tartalmazza a teljes képet, pontos flash parancsot és SHA256 ellenőrzést. A firmware csak az ESP32-re való, nem az inverterre. Régi firmware-re NVS-migráció után nem ajánlott visszaváltani: a konfigurációs rekord formátuma új.
+
+### Közvetlen GitHub OTA (v1.0.1-től)
+
+A firmware a projekt nyilvános GitHub Releases oldaláról közvetlenül keresi az újabb stabil, `vMAJOR.MINOR.PATCH` kiadást. HTTPS és szervertanúsítvány-ellenőrzés, korlátozott GitHub átirányítások, pontos N16R8 fájlnév, SHA256SUMS és (ha a GitHub megadja) asset digest, méret és hardverprofil ellenőrzése után állítja át az indítandó OTA-partíciót. A korábbi helyi manifest szerver és HMAC kulcs nem szükséges.
+
+- DHCP esetén a router adja a hálózati paramétereket. Fix IP-nél az első Wi-Fi-beállításkor vagy a webes Beállításokban add meg az alhálózati maszkot (alapérték 255.255.255.0), átjárót és DNS-t. Helyi használatra az átjáró/DNS együttesen üres maradhat; GitHub OTA-hoz szükségesek.
+- Adj meg helyi NTP-szervert, várd meg a sikeres időszinkront. A TLS-hez helyes rendszeridő szükséges. A routeren csak kimenő HTTPS/DNS kapcsolat kell, bejövő internetes portnyitás nem.
+- A Firmware-frissítés szakaszban a **GitHub-frissítés keresése és telepítése** gomb azonnal ellenőriz és csak újabb megfelelő kiadást telepít. Az automatikus frissítés kapcsolójával helyi idő szerint 00:00–00:59 között naponta egyszer próbálkozik, ha az eszköz online, NTP-szinkronizált és nincs írási művelet vagy zárolás.
+- A Modbus-kiszolgálás a frissítési ellenőrzés/letöltés alatt átmenetileg szünetel. Sikertelen letöltés/ellenőrzés esetén az aktív firmware megmarad. A kézi feltöltés továbbra is használható.
+- A v1.0.0-ról először kézzel töltsd fel a v1.0.1 N16R8 OTA binárisát és annak SHA-256 összegét. A migráció megtartja az admin tokent, a többi hálózati és eszközbeállítást, viszont az új OTA-forrást külön kell engedélyezni. A régi konfiguráció helyi frissítési adatai törlődnek.
 
 ## Fordítás és ellenőrzés
 

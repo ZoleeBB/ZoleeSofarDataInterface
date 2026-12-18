@@ -168,9 +168,7 @@ bool socSendAuthorized(const z::Block& b){
   saved.before==soc.j.before&&saved.expected==soc.j.expected;
 }
 bool lan(IPAddress ip){
- if(!online||!privateIP(ip)||ip==configuredIP)return false;
- for(int i=0;i<4;i++)if((ip[i]&mask[i])!=(configuredIP[i]&mask[i]))return false;
- return true;
+ return online&&net::sameLAN(networkValue(configuredIP),networkValue(ip),networkValue(mask));
 }
 bool maintenance(){return rebootAt||uploaded.busy()||updateRequested||otaDownloading;}
 z::Activity ledActivity=z::Activity::None;
@@ -410,6 +408,8 @@ String state(){
  s+=",\"clock\":"+clockState()+"}";s+=",\"raw_write_client\":"+String(cfg.rawClient);s+=",\"display_flip\":"+String(cfg.flip);s+=",\"display_present\":";s+=displayReady?"true":"false";
  s+=",\"uptime\":"+String(millis()/1000);
  s+=wifiDiagnostics();s+=clockDiagnostics();
+ s+=",\"gateway\":\""+WiFi.gatewayIP().toString()+"\",\"dns\":\""+WiFi.dnsIP(0).toString()+"\",\"netmask\":\""+WiFi.subnetMask().toString()+"\"";
+ s+=",\"ota_result\":\""+otaResult+"\"";
  s+=",\"ok\":"+String(successful)+",\"errors\":"+String(failed);
  s+=",\"last_read_tx\":\""+lastTxHex+"\",\"last_read_rx\":\""+lastRxHex+"\",\"last_read_result\":\""+lastLinkResult+"\"";
  const bool fresh=cacheValid&&uint32_t(millis()-cacheAt)<15000&&z::validBlock(cached,Z_BATTERY_ID);
@@ -425,6 +425,12 @@ String socArgument(){
  b=b.substring(1);b.trim();return b;
 }
 #include "ui.h"
+bool githubNetworkReady(){
+ const auto now=time(nullptr);
+ const auto last=ntpLastSyncEpoch.load();
+ return online&&net::sameLAN(networkValue(configuredIP),networkValue(WiFi.gatewayIP()),networkValue(mask))&&
+  net::unicast(networkValue(WiFi.dnsIP(0)))&&last&&now>=time_t(last)&&now-time_t(last)<=86400;
+}
 void setupHTTP(){
  const char* headers[]={"Authorization"};web.collectHeaders(headers,1);
  web.on("/",HTTP_GET,[]{if(!lan(web.client().remoteIP())){web.send(403);return;}web.sendHeader("Cache-Control","no-store");web.send_P(200,"text/html",PAGE);});
@@ -470,19 +476,34 @@ void setupHTTP(){
  web.on("/api/clock/sync",HTTP_POST,[]{if(!auth())return;if(!confirmed()||!requestClock(true)){json(409,clockState()+"}");return;}json(202,clockState()+"}");});
  web.on("/api/clock/review",HTTP_POST,[]{if(!auth())return;if(!confirmed()||!requestClock(true,true)){json(409,clockState()+"}");return;}json(202,clockState()+"}");});
  web.on("/api/settings",HTTP_GET,[]{if(!auth())return;
- String s="{\"ip\":\""+String(cfg.ip)+"\",\"client1\":\""+cfg.clients[0]+"\",\"client2\":\""+cfg.clients[1]+"\",\"client3\":\""+cfg.clients[2]+"\",\"host\":\""+cfg.updateHost+"\",\"port\":"+String(cfg.updatePort)+",\"ntp\":\""+cfg.ntp+"\",\"auto\":"+String(cfg.autoUpdate)+",\"flip\":"+String(cfg.flip)+",\"clockAuto\":"+String(cfg.clockAuto)+",\"rawClient\":"+String(cfg.rawClient)+",\"writes\":"+String(cfg.writes)+",\"brightness\":"+String(cfg.contrast)+",\"key_set\":"+String(*cfg.updateKey?"true":"false")+"}";
+ String s="{\"ip\":\""+String(cfg.ip)+"\",\"gateway\":\""+cfg.gateway+"\",\"dns\":\""+cfg.dns+"\",\"netmask\":\""+cfg.netmask+"\",\"client1\":\""+cfg.clients[0]+"\",\"client2\":\""+cfg.clients[1]+"\",\"client3\":\""+cfg.clients[2]+"\",\"ntp\":\""+cfg.ntp+"\",\"auto\":"+String(cfg.autoUpdate)+",\"flip\":"+String(cfg.flip)+",\"clockAuto\":"+String(cfg.clockAuto)+",\"rawClient\":"+String(cfg.rawClient)+",\"writes\":"+String(cfg.writes)+",\"brightness\":"+String(cfg.contrast)+"}";
  json(200,s);});
- web.on("/api/settings",HTTP_POST,[]{if(!auth())return;if(!safeOTA()){json(409,"{\"error\":\"busy or locked\"}");return;}
-  Settings c=cfg;uint32_t port,contrast,raw;
-  if(!copyField(c.ip,web.arg("ip"))||!copyField(c.clients[0],web.arg("client1"))||!copyField(c.clients[1],web.arg("client2"))||!copyField(c.clients[2],web.arg("client3"))||!copyField(c.updateHost,web.arg("host"))||!copyField(c.ntp,web.arg("ntp"))||!number(web.arg("port"),port)||port<1||port>65535||!number(web.arg("brightness"),contrast)||contrast>255||(*web.arg("key").c_str()&&!copyField(c.updateKey,web.arg("key")))){json(400,"{\"error\":\"invalid settings\"}");return;}
-  if(!number(web.arg("rawClient"),raw)||raw>3){json(400,"{\"error\":\"invalid Modbus write client\"}");return;}c.rawClient=raw;
-  c.updatePort=port;c.contrast=contrast;c.autoUpdate=web.arg("auto")=="1";c.uart=1;c.flip=web.arg("flip")=="1";c.clockAuto=web.arg("clockAuto")=="1";c.writes=web.arg("writes")=="1";
-  IPAddress ip;for(const char* x:{c.updateHost,c.ntp,c.clients[0],c.clients[1],c.clients[2]})if(*x&&(!localIP(x,ip)||!lan(ip))){json(400,"{\"error\":\"local subnet only\"}");return;}
-  if(!saveSettings(settingsStore,c)){json(400,"{\"error\":\"settings invalid or save failed\"}");return;}
+ web.on("/api/settings",HTTP_POST,[]{if(!auth())return;if(!safeOTA()){json(409,"{\"error\":\"Foglalt vagy zarolt\"}");return;}
+  Settings c=cfg;uint32_t contrast,raw;
+  if(!copyField(c.ip,web.arg("ip"))||!copyField(c.gateway,web.arg("gateway"))||!copyField(c.dns,web.arg("dns"))||!copyField(c.netmask,web.arg("netmask"))||
+     !copyField(c.clients[0],web.arg("client1"))||!copyField(c.clients[1],web.arg("client2"))||!copyField(c.clients[2],web.arg("client3"))||!copyField(c.ntp,web.arg("ntp"))||
+     !number(web.arg("brightness"),contrast)||contrast>255){json(400,"{\"error\":\"Hibas mezo vagy fenyero\"}");return;}
+  if(!*c.ip){copyField(c.gateway,"");copyField(c.dns,"");copyField(c.netmask,"255.255.255.0");}
+  if(!net::validNetwork(c.ip,c.netmask,c.gateway,c.dns)){json(400,"{\"error\":\"Hibas IP, maszk, atjaro vagy DNS\"}");return;}
+  if(!number(web.arg("rawClient"),raw)||raw>3){json(400,"{\"error\":\"Hibas Modbus irasi kliens\"}");return;}c.rawClient=raw;
+  c.contrast=contrast;c.autoUpdate=web.arg("auto")=="1";c.uart=1;c.flip=web.arg("flip")=="1";c.clockAuto=web.arg("clockAuto")=="1";c.writes=web.arg("writes")=="1";
+  if(c.autoUpdate&&(!*c.ntp||(*c.ip&&(!*c.gateway||!*c.dns)))){json(400,"{\"error\":\"GitHub OTA: NTP, atjaro es DNS szukseges\"}");return;}
+  if(c.clockAuto&&!*c.ntp){json(400,"{\"error\":\"Napi oraszinchronhoz NTP szukseges\"}");return;}
+  uint32_t base=networkValue(configuredIP),subnet=networkValue(mask);
+  if(*c.ip){net::parse(c.ip,base);net::parse(c.netmask,subnet);}
+  for(const char* x:{c.ntp,c.clients[0],c.clients[1],c.clients[2]}){
+   uint32_t ip;if(*x&&(!net::parse(x,ip)||!net::sameLAN(base,ip,subnet))){json(400,"{\"error\":\"NTP es Modbus kliens csak a helyi alhalozatbol\"}");return;}
+  }
+  if(!validSettings(c)){json(400,"{\"error\":\"Hibas beallitas vagy hianyzo irasi kliens\"}");return;}
+  if(!saveSettings(settingsStore,c)){json(500,"{\"error\":\"NVS mentesi hiba\"}");return;}
   json(200,"{\"result\":\"saved; rebooting\"}");rebootAt=millis()+1500;
  });
  web.on("/api/ota/status",HTTP_GET,[]{if(!auth())return;web.send(200,"text/plain",otaResult);});
- web.on("/api/ota/check",HTTP_POST,[]{if(!auth())return;if(!safeOTA()||!*cfg.updateHost||!*cfg.updateKey){web.send(409,"text/plain","Busy, locked or update source not configured");return;}updateRequested=true;otaResult="Ellenorzes sorban";web.send(202,"text/plain",otaResult);});
+ web.on("/api/ota/check",HTTP_POST,[]{if(!auth())return;
+  if(!safeOTA()){web.send(409,"text/plain","Foglalt vagy zarolt");return;}
+  if(!githubNetworkReady()){web.send(409,"text/plain","GitHub OTA: ellenorizd az atjarot, DNS-t es NTP szinkront");return;}
+  updateRequested=true;otaResult="Ellenorzes sorban";web.send(202,"text/plain",otaResult);
+ });
  web.on("/api/ota/upload",HTTP_POST,[]{
   if(!auth()){uploaded.abort();return;}
   if(!uploadAuthorized||!uploadOK||!uploaded.finish(uploadSHA)){uploaded.abort();web.send(400,"text/plain","OTA rejected: size, hash, hardware profile, busy or invalid image");uploadOK=uploadAuthorized=false;return;}
@@ -560,7 +581,12 @@ void display(){
 bool connectWiFi(const Settings& c,bool keepAP){
  WiFi.persistent(false);if(!WiFi.mode(keepAP?WIFI_AP_STA:WIFI_STA))return false;WiFi.setAutoReconnect(!keepAP);
  applyWiFiRadioProfile();
- IPAddress a;if(*c.ip){if(!localIP(c.ip,a)||!WiFi.config(a,IPAddress(0,0,0,0),IPAddress(255,255,255,0),IPAddress(0,0,0,0),IPAddress(0,0,0,0)))return false;}
+ IPAddress a,subnet,g(0,0,0,0),d(0,0,0,0);
+ if(*c.ip){
+  if(!net::validNetwork(c.ip,c.netmask,c.gateway,c.dns)||!a.fromString(c.ip)||!subnet.fromString(c.netmask))return false;
+  if(*c.gateway&&(!g.fromString(c.gateway)||!d.fromString(c.dns)))return false;
+  if(!WiFi.config(a,g,subnet,d,IPAddress(0,0,0,0)))return false;
+ }
  else if(!WiFi.config(INADDR_NONE,INADDR_NONE,INADDR_NONE))return false;
  WiFi.begin(c.ssid,c.pass);applyWiFiRadioProfile();return true;
 }
@@ -573,7 +599,9 @@ void setupPortal(){
  provisioning=true;setupToken=randomToken();dns.start(53,"*",IPAddress(192,168,4,1));
  portal.on("/",HTTP_GET,[]{if(!portalClient()){portal.send(403);return;}String page=FPSTR(SETUP_PAGE);page.replace("%%TOKEN%%",setupToken);portal.sendHeader("Cache-Control","no-store");portal.send(200,"text/html",page);});
  portal.on("/setup",HTTP_POST,[]{if(!portalClient()){portal.send(403);return;}if(trying||rebootAt){portal.send(409);return;}
-  Settings c{};if(!copyField(c.ssid,portal.arg("ssid"))||!copyField(c.pass,portal.arg("pass"))||!copyField(c.token,setupToken)||!copyField(c.ip,portal.arg("ip"))||!copyField(c.clients[0],portal.arg("client"))||!validSettings(c)){portal.send(400,"text/plain","Hibas beallitas");return;}
+  Settings c{};if(!copyField(c.ssid,portal.arg("ssid"))||!copyField(c.pass,portal.arg("pass"))||!copyField(c.token,setupToken)||!copyField(c.ip,portal.arg("ip"))||!copyField(c.clients[0],portal.arg("client"))||!copyField(c.gateway,portal.arg("gateway"))||!copyField(c.dns,portal.arg("dns"))||!copyField(c.netmask,portal.arg("netmask"))||!copyField(c.ntp,portal.arg("ntp"))){portal.send(400,"text/plain","Hibas beallitas");return;}
+  if(!*c.ip){copyField(c.gateway,"");copyField(c.dns,"");copyField(c.netmask,"255.255.255.0");}
+  if(!validSettings(c)){portal.send(400,"text/plain","Hibas IP, maszk, atjaro, DNS vagy kliensbeallitas");return;}
   candidate=c;trying=connectWiFi(candidate,true);tryStart=millis();setupMessage=trying?"Csatlakozas...":"Beallitasi hiba";portal.send(trying?202:400,"text/plain",setupMessage);
  });
  portal.on("/setup/status",HTTP_GET,[]{if(!portalClient()){portal.send(403);return;}portal.send(200,"text/plain",setupMessage);});
@@ -592,9 +620,9 @@ void tickPortal(){
 bool networkConfigured=false;
 void tickUpdates(){
  if(!online)return;
- IPAddress ntp,host;bool localTime=*cfg.ntp&&localIP(cfg.ntp,ntp)&&lan(ntp);
+ IPAddress ntp;bool localTime=*cfg.ntp&&localIP(cfg.ntp,ntp)&&lan(ntp);
  if(localTime&&!ntpStarted){sntp_set_time_sync_notification_cb(ntpSyncNotification);configTzTime("CET-1CEST,M3.5.0,M10.5.0/3",cfg.ntp);ntpStarted=true;}
- if(cfg.autoUpdate&&localTime&&!maintenance()&&safeOTA()){
+ if(cfg.autoUpdate&&localTime&&githubNetworkReady()&&safeOTA()){
   time_t now=time(nullptr);struct tm t{};
   if(ntpLastSyncEpoch.load()!=0&&now>1700000000&&localtime_r(&now,&t)&&t.tm_hour==0){
    uint32_t day=(t.tm_year+1900)*1000+t.tm_yday;
@@ -610,11 +638,11 @@ void tickUpdates(){
  }
  if(!updateRequested)return;
  updateRequested=false;
- if(!safeOTA()||!*cfg.updateHost||!localIP(cfg.updateHost,host)||!lan(host)||!*cfg.updateKey){otaResult="Frissites tiltva / forras hiba";return;}
+ if(!safeOTA()||!githubNetworkReady()){otaResult="GitHub OTA: foglalt vagy atjaro/DNS/NTP hiba";return;}
  for(auto& c:clients)reset(c);
  bool restart=false;
  // Keep LED in OTA state throughout blocking download.
- otaDownloading=true;serviceLED();otaResult=downloadUpdate(cfg,restart);otaDownloading=false;if(restart)rebootAt=millis()+1500;
+ otaDownloading=true;serviceLED();otaResult=downloadUpdate(restart);otaDownloading=false;if(restart)rebootAt=millis()+1500;
 }
 }
 void setup(){
@@ -640,6 +668,11 @@ void setup(){
    const size_t len=settingsStore.getBytesLength("config");
    bool loaded=false;
    if(len==sizeof cfg)loaded=settingsStore.getBytes("config",&cfg,sizeof cfg)==sizeof cfg;
+   else if(len==sizeof(SettingsV6)){
+    SettingsV6 old{};
+    loaded=settingsStore.getBytes("config",&old,sizeof old)==sizeof old&&
+     migrateSettings(old,cfg)&&saveSettings(settingsStore,cfg);
+   }
    else if(len==sizeof(SettingsV5)){
     SettingsV5 old{};
     loaded=settingsStore.getBytes("config",&old,sizeof old)==sizeof old&&
@@ -668,7 +701,7 @@ void loop(){
  if(rebootAt&&int32_t(millis()-rebootAt)>=0){ESP.restart();return;}
  if(provisioning){tickPortal();serviceLED();if(millis()-lastOLED>=1000){lastOLED=millis();display();}delay(2);return;}
  bool connected=networkConfigured&&WiFi.status()==WL_CONNECTED&&privateIP(WiFi.localIP());
- if(connected){configuredIP=WiFi.localIP();mask=WiFi.subnetMask();connected=mask==IPAddress(255,255,255,0); // explicit /24 LAN
+ if(connected){configuredIP=WiFi.localIP();mask=WiFi.subnetMask();connected=net::host(networkValue(configuredIP),networkValue(mask));
   allowed=allowed2=allowed3=IPAddress(0,0,0,0);allowed.fromString(cfg.clients[0]);allowed2.fromString(cfg.clients[1]);allowed3.fromString(cfg.clients[2]);}
  if(connected&&!online)applyWiFiRadioProfile();
  if(!connected&&online)++wifiDisconnects;

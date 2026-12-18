@@ -3,6 +3,8 @@
 #include "version.h"
 #include "link_policy.h"
 #include "settings_record.h"
+#include "network_policy.h"
+#include "ota_policy.h"
 #include <cstring>
 #include "soc.h"
 #include "clock.h"
@@ -24,6 +26,36 @@ Block original(){Block b{};b[DI]=75;b[EI]=90;return b;}
 void step(Soc& s,Bus& b,Storage& st){b.t+=20000;s.tick(b.t,b,st,1,0);}
 void finish(Soc& s,Bus& b,Storage& st){for(int i=0;i<20&&s.busy();i++)step(s,b,st);}
 int main(){
+ {SettingsV6 old{};old.autoUpdate=1;old.clockAuto=1;old.flip=1;old.rawClient=2;old.writes=1;
+  std::strcpy(old.ip,"192.168.10.7");std::strcpy(old.clients[1],"192.168.10.20");
+  std::strcpy(old.token,"preserved");std::strcpy(old.updateKey,"obsolete");
+  Settings next;assert(migrateSettings(old,next));assert(next.magic==SETTINGS_MAGIC&&next.clockAuto&&next.flip&&next.rawClient==2&&next.writes&&!next.autoUpdate);
+  assert(!std::strcmp(next.ip,old.ip)&&!std::strcmp(next.clients[1],old.clients[1])&&!std::strcmp(next.token,old.token));
+  assert(!*next.gateway&&!*next.dns&&!*next.updateKey&&!std::strcmp(next.netmask,"255.255.255.0"));
+ }
+ {using namespace net;uint32_t a,b,m;assert(parse("192.168.2.7",a)&&parse("192.168.2.1",b)&&parse("255.255.255.0",m)&&sameLAN(a,b,m));
+  assert(!parse("192.168.2.256",a)&&!parse("192.168.2",a)&&!parse("192.168.2.1x",a));
+  assert(validNetwork("192.168.2.7","255.255.255.0","192.168.2.1","192.168.2.1"));
+  assert(validNetwork("192.168.2.7","255.255.255.0","",""));
+  assert(validNetwork("192.168.3.0","255.255.254.0","192.168.2.1","1.1.1.1"));
+  assert(!validNetwork("192.168.2.7","255.255.253.0","192.168.2.1","192.168.2.1"));
+  assert(!validNetwork("192.168.2.7","255.255.255.0","192.168.3.1","192.168.2.1"));
+  assert(!validNetwork("192.168.2.255","255.255.255.0","192.168.2.1","192.168.2.1"));
+  assert(!validNetwork("192.168.2.7","255.255.255.0","192.168.2.1",""));
+  assert(validNetwork("","255.255.255.0","",""));
+ }
+ {std::array<uint32_t,3> a{},b{};
+  assert(ghota::version("v1.0.10",a)&&ghota::version("v1.0.9",b)&&a>b);
+  assert(!ghota::version("v1.0.01",a)&&!ghota::version("v1.2.3-beta",a)&&!ghota::version("v1.2",a)&&!ghota::version("1.2.3",a)&&!ghota::version("v1.2.3.4",a));
+  assert(ghota::allowedURL("https://api.github.com/repos/a/b/releases/latest")&&ghota::allowedURL("https://release-assets.githubusercontent.com/path?token=a"));
+  assert(!ghota::allowedURL("http://github.com/x")&&!ghota::allowedURL("https://github.com.evil.example/x")&&!ghota::allowedURL("https://github.com@evil.example/x")&&!ghota::allowedURL("https://github.com:443/x")&&!ghota::allowedURL("https://github.com/x\\path"));
+  const std::string h(64,'A');char out[65];
+  assert(ghota::checksum(h+"  image.bin\n","image.bin",out)&&std::string(out)==std::string(64,'a'));
+  assert(!ghota::checksum(h+"  image.bin.bak\n","image.bin",out));
+  assert(!ghota::checksum(h+"  image.bin\n"+h+"  image.bin\n","image.bin",out));
+  assert(!ghota::checksum(std::string(64,'z')+"  image.bin\n","image.bin",out));
+ }
+
  static_assert(sizeof(SettingsV4)==336,"Legacy NVS ABI");
  Settings oldNew{};assert(oldNew.magic==SETTINGS_MAGIC&&validProfile(oldNew.serial)&&oldNew.serial.baud==115200&&oldNew.serial.stop==15);
  SettingsV4 old{};std::strcpy(old.ssid,"test");std::strcpy(old.token,"token");old.uart=old.writes=1;old.contrast=77;

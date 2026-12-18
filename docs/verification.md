@@ -44,11 +44,14 @@ DOD 0x104D: 50 → 45; minimum SOC = 100−DOD, tehát 55%. EOD 0x104E = 90, az 
 
 A natív tesztek az RTU keretezést, CRC-t, FC03/04/06/16 méret- és címtartományt, az akku-írási állapotgépet (ismételt cél, hiányzó nyugta, hibás válasz, időtúllépés, változott konfiguráció, NVS journal/recovery), NVS migrációt, RTC dátumellenőrzést és órakeretet, LED és OTA profiljelölést vizsgálják. A JavaScript próbák az újraindítás ellenőrzését, az OTA és az IP-váltás viselkedését szimulálják. A CI a tényleges N16R8 fordítást ellenőrzi.
 
+Éles v1.0.0 ellenőrzés (2026-12-18): webes OTA után működő adatolvasás; az inverter kézi óraszinkronjának eredménye „Sikeresen ellenőrizve”, a visszaolvasott idő eltérése 2 s. A napi automatikus óraszinkron időzítése és a nyers írás külön ellenőrzendő.
+
 Kiadás utáni, még elvégzendő **fizikai** ellenőrzés:
-- v1.0.0 OTA, korábbi hálózati beállítások megmaradása, minimum SOC 55 → unchanged.
+- Minimum SOC 55 → unchanged.
 - Igény szerinti új minimum SOC és inverteren történő ellenőrzés.
 - Engedélyezett Modbus kliensről ismert, dokumentált írható, nem védelmi regiszter FC06/FC16 művelete és visszaolvasása. Nem engedélyezett kliens írása elutasítandó.
-- Inverter- és NTP-óra egyezése, kézi szinkron ellenőrzése; napi automatikus szinkron csak azután.
+- Napi automatikus óraszinkron megfigyelése 04:15-kor.
+- v1.0.1 OTA migráció: token, IP, Modbus kliensek, UTC/NTP és óraszinkron beállítások; gateway, DNS, maszk mentése; GitHub ellenőrzés azonos verzióval, később újabb stabil kiadással tényleges OTA. A GitHub OTA-policy és hálózati migráció natív tesztjei nem helyettesítik az eszközön végzett HTTPS próbát.
 - OLED bekötés, fényerő és 180° forgatás; hosszú távú Wi-Fi/Modbus stabilitás.
 
 A táblázat éles eredményei az adott inverterre és panelre vonatkoznak; új firmware-funkciók szimulációja nem helyettesíti a fizikai ellenőrzést.

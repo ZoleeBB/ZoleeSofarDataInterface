@@ -21,7 +21,7 @@ function app(){
  await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'})");
  assert.equal(a.reloads(),1);assert.equal(checks,2);assert.equal(JSON.parse(a.storage.get('zsdi-restart-token')).token,'example-token');
  a=app();a.context.health=async()=>({version:'0.4.5-dev',boot_id:10});a.context.timedGet=async()=> 'Nincs ujabb verzio';
- await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'},{localOTA:true})");
+ await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'},{githubOTA:true})");
  assert.equal(a.reloads(),0);assert.match(a.get('msg').textContent,/Nincs ujabb verzio/);assert.equal(a.buttons[0].disabled,false);assert.equal(a.buttons[1].disabled,true);
  a=app();a.context.health=async()=>{throw Error('offline')};
  await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'})");assert.equal(a.reloads(),0);assert(a.time()>=150000);assert.match(a.get('msg').textContent,/nem sikerült igazolni/);

@@ -62,4 +62,4 @@ jobs:
           (cd dist && sha256sum --check SHA256SUMS.txt)
           flags=()
           if [[ "$tag" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" "${flags[@]}" --title "Zolee Sofar Data Interface $tag" --notes "HESTORE N16R8 (16 MB) only. OTA .bin for web updates; first-flash ZIP for initial USB installation. Verify SHA256SUMS.txt. Read and SOC write protocol verified on HYD 10KTL-3PH; new raw-write and clock features require on-device verification. See README and verification checklist."
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" "${flags[@]}" --title "Zolee Sofar Data Interface $tag" --notes "HESTORE N16R8 (16 MB) only. OTA .bin for web updates; first-flash ZIP for initial USB installation. Verify SHA256SUMS.txt. Read and SOC write protocol verified on HYD 10KTL-3PH; manual clock sync verified; GitHub OTA and raw-write require on-device verification. See README and verification checklist."
