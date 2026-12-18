@@ -11,6 +11,15 @@ for(const [name,period] of Object.entries({wifi:1000,rtu:1000,waiting:2000,setup
  assert(html.includes('@keyframes led-'+name+'{'));
 }
 assert(html.includes('prefers-reduced-motion:reduce'));
+// The colour legend is public static HTML, separate from authenticated status.
+const publicLegend=html.match(/<section class="wide" id="ledHelp">([\s\S]*?)<\/section>/);
+assert(publicLegend&&publicLegend[1].includes('<details class="led-help" open>'));
+assert.equal((publicLegend[1].match(/data-led="/g)||[]).length,modes.length);
+assert(html.indexOf('id="ledHelp"')<html.indexOf('id="overview"'));
+const firmware=fs.readFileSync(require('node:path').join(__dirname,'../src/main.cpp'),'utf8');
+const rootRoute=firmware.match(/web\.on\("\/",HTTP_GET,[^\n]+/);
+assert(rootRoute&&rootRoute[0].includes('send_P(200,"text/html",PAGE)')&&!rootRoute[0].includes('auth()'));
+
 function app(){
  let now=0,reloads=0,els=new Map(),storage=new Map(),buttons=[{disabled:false},{disabled:true}];
  const messages=[];
@@ -25,6 +34,11 @@ function app(){
 }
 (async()=>{
  let a=app(),checks=0;
+ assert.equal(a.run("modulePresentation({expected:3,active:3,total:3,soc:[0,48,null]}).rows.join(',')"),'0,48,');
+ assert.equal(a.run("modulePresentation({expected:3,active:2,total:3,warning:true,soc:[80,90,100]}).rows.every(v=>v===null)"),true);
+ assert.match(a.run("modulePresentation({expected:3,active:2,total:3,warning:true}).message"),/Figyelem/);
+ assert.equal(a.run("modulePresentation({expected:0}).rows.length"),0);
+ assert.equal(a.run("modulePresentation({expected:4,soc:[65535,-1,101,100]}).rows.join(',')"),',,,100');
  a.context.health=async()=>{assert(a.time()>=30000);return {version:'0.4.5-dev',boot_id:++checks===1?10:11}};
  await a.run("waitForRestart({boot_id:10,version:'0.4.5-dev'})");
  assert.equal(a.reloads(),1);assert.equal(checks,2);assert.equal(JSON.parse(a.storage.get('zsdi-restart-token')).token,'example-token');

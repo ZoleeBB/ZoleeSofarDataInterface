@@ -10,6 +10,7 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include "link_policy.h"
+#include "modules.h"
 #include "rtu_rx.h"
 #include <WebServer.h>
 #include <Preferences.h>
@@ -82,6 +83,7 @@ bool displayReady=false, online=false, services=false, storageReady=false;
 uint32_t lastPoll=0,lastOLED=0,lastReconnect=0,lastBusOK=0,lastExchangeEnd=0,cacheAt=0;
 bool hasBusOK=false;
 z::Block cached{};
+z::ModuleScan moduleScan;
 bool cacheValid=false;
 IPAddress configuredIP,mask,allowed,allowed2,allowed3;
 uint32_t successful=0, failed=0;
@@ -134,7 +136,8 @@ void clearLinkEvidence(){
  hasBusOK=cacheValid=false;
  lastBusOK=cacheAt=discardedRx=successful=failed=0;
  lastTxHex=lastRxHex="-";lastLinkResult="No data";
- lastPoll=lastExchangeEnd=millis();
+ lastExchangeEnd=millis();lastPoll=lastExchangeEnd-BATTERY_POLL_MS;
+ moduleScan.reset(cfg.expectedModules);
 }
 bool initUART(){
  uartReady=false;
@@ -184,7 +187,7 @@ void serviceLED(){
  in.updating=maintenance();
  in.locked=soc.locked()||clockLocked;
  in.uart=uartReady;
- in.healthy=hasBusOK&&uint32_t(now-lastBusOK)<15000;
+ in.healthy=hasBusOK&&uint32_t(now-lastBusOK)<LINK_FRESH_MS;
  in.commissioned=commissioned();
  in.attempted=failed||successful;
  in.error=ledError&&(failed||successful);
@@ -217,7 +220,7 @@ public:
  size_t exchange(const uint8_t* req,size_t len,uint8_t* out,uint32_t timeout,bool& sent,bool& invalid){
   sent=false;invalid=false;
   if(!configured||!uartReady||!online||WiFi.status()!=WL_CONNECTED||maintenance()||len<8)return 0;
-  // FC16 is called exclusively by the journal-checked SOC and RTC functions below.
+  // FC16: journal-checked SOC/RTC, authorized raw TCP, or the fixed module selector.
   if(!readAllowed(req[1],z::be(req+2),z::be(req+4))&&req[1]!=16&&req[1]!=6){invalid=true;return 0;}
   while(uint32_t(millis()-lastExchangeEnd)<40){serviceLED();delay(1);}
   uint32_t quiet=millis(),start=quiet;
@@ -258,6 +261,19 @@ public:
   stopActivity(true);return ex?ex:11;
  }
  bool read(z::Block& b){bool ok=readRegs(3,z::START,z::N,b.data())==0;cacheValid=ok;if(ok){cached=b;cacheAt=millis();}return ok;}
+ bool readModule(uint16_t address,uint16_t& value){
+  if(address!=z::MODULE_ACTIVE&&address!=z::MODULE_TOTAL&&address!=z::MODULE_SOC)return false;
+  return readRegs(3,address,1,&value)==0;
+ }
+ bool selectModule(uint8_t index){
+  if(index>=cfg.expectedModules||!writeEnabled()||operationBusy()||clockLocked||prefs.isKey("pending"))return false;
+  uint16_t value=z::selectorValue(index);uint8_t q[16],rx[256];bool sent=false,invalid=false;
+  size_t len=z::writeRegisters(q,UNIT,z::MODULE_SELECT,&value,1);
+  size_t n=exchange(q,len,rx,3000,sent,invalid);
+  bool ok=sent&&!invalid&&z::writeAck(rx,n,UNIT,z::MODULE_SELECT,1);
+  if(ok){++successful;hasBusOK=true;lastBusOK=millis();}else ++failed;
+  stopActivity(!ok);return ok;
+ }
  int sendWrite(uint16_t start,uint16_t count,const uint8_t* q,size_t qlen){
   uint8_t r[256];bool sent,invalid;
   writeTx=hexFrame(q,qlen);writeRx="-";writeSent=false;writeResult="Attempting";
@@ -397,10 +413,24 @@ String clockState(){
  s+=",\"device_time\":"+localTimestamp(ntpLastSyncEpoch.load()?time(nullptr):0);
  return s;
 }
+String moduleState(){
+ const uint32_t now=millis();
+ String s="{\"expected\":"+String(unsigned(moduleScan.expected));
+ s+=",\"active\":";s+=moduleScan.countsFresh(now)?String(long(moduleScan.active)):String("null");
+ s+=",\"total\":";s+=moduleScan.countsFresh(now)?String(long(moduleScan.total)):String("null");
+ s+=",\"warning\":";s+=(moduleScan.mismatch(now)||moduleScan.incompatible(now))?"true":"false";
+ s+=",\"scanning\":";s+=moduleScan.scanning()?"true":"false";
+ s+=",\"result\":\"";s+=moduleScan.result;s+="\",\"soc\":[";
+ for(uint8_t i=0;i<moduleScan.expected;++i){
+  if(i)s+=',';
+  s+=moduleScan.sampleFresh(i,now)?String(int(moduleScan.samples[i].soc)):String("null");
+ }
+ return s+"]}";
+}
 String state(){
  String s="{\"version\":\"";s+=VERSION;s+="\",\"board\":\""+String(BOARD_ID)+"\",\"transport\":\""+String(TRANSPORT_ID)+"\",\"uart_ready\":";s+=uartReady?"true":"false";
  s+=",\"uart_baud\":"+String(cfg.serial.baud)+",\"uart_stop\":"+String(cfg.serial.stop)+",\"uart_format\":\""+String(stopLabel(cfg.serial.stop))+"\"";
- s+=",\"link_ok\":";s+=(hasBusOK&&uint32_t(millis()-lastBusOK)<15000)?"true":"false";
+ s+=",\"link_ok\":";s+=(hasBusOK&&uint32_t(millis()-lastBusOK)<LINK_FRESH_MS)?"true":"false";
  s+=",\"write_sent\":";s+=writeSent?"true":"false";
  s+=",\"write_tx\":\""+writeTx+"\",\"write_rx\":\""+writeRx+"\",\"write_result\":\""+writeResult+"\",\"write_time\":"+writeTime;
  s+=",\"writes_enabled\":";s+=writeEnabled()?"true":"false";s+=",\"pending\":";s+=(soc.busy()||soc.locked())?"true":"false";
@@ -412,9 +442,9 @@ String state(){
  s+=",\"ota_result\":\""+otaResult+"\"";
  s+=",\"ok\":"+String(successful)+",\"errors\":"+String(failed);
  s+=",\"last_read_tx\":\""+lastTxHex+"\",\"last_read_rx\":\""+lastRxHex+"\",\"last_read_result\":\""+lastLinkResult+"\"";
- const bool fresh=cacheValid&&uint32_t(millis()-cacheAt)<15000&&z::validBlock(cached,Z_BATTERY_ID);
+ const bool fresh=cacheValid&&uint32_t(millis()-cacheAt)<BATTERY_FRESH_MS&&z::validBlock(cached,Z_BATTERY_ID);
  if(fresh){s+=",\"soc\":"+String(100-cached[z::DI])+",\"dod\":"+String(cached[z::DI])+",\"eod\":"+String(cached[z::EI]);}else s+=",\"soc\":null,\"dod\":null,\"eod\":null";
- s+=",\"fresh\":";s+=fresh?"true":"false";return s+"}";
+ s+=",\"fresh\":";s+=fresh?"true":"false";s+=",\"modules\":"+moduleState();return s+"}";
 }
 bool confirmed(){String b=web.arg("plain");b.replace(" ","");b.replace("\n","");b.replace("\r","");b.replace("\t","");return web.arg("confirmed")=="true"||b=="{\"confirmed\":true}";}
 String socArgument(){
@@ -476,7 +506,7 @@ void setupHTTP(){
  web.on("/api/clock/sync",HTTP_POST,[]{if(!auth())return;if(!confirmed()||!requestClock(true)){json(409,clockState()+"}");return;}json(202,clockState()+"}");});
  web.on("/api/clock/review",HTTP_POST,[]{if(!auth())return;if(!confirmed()||!requestClock(true,true)){json(409,clockState()+"}");return;}json(202,clockState()+"}");});
  web.on("/api/settings",HTTP_GET,[]{if(!auth())return;
- String s="{\"ip\":\""+String(cfg.ip)+"\",\"gateway\":\""+cfg.gateway+"\",\"dns\":\""+cfg.dns+"\",\"netmask\":\""+cfg.netmask+"\",\"client1\":\""+cfg.clients[0]+"\",\"client2\":\""+cfg.clients[1]+"\",\"client3\":\""+cfg.clients[2]+"\",\"ntp\":\""+cfg.ntp+"\",\"auto\":"+String(cfg.autoUpdate)+",\"flip\":"+String(cfg.flip)+",\"clockAuto\":"+String(cfg.clockAuto)+",\"rawClient\":"+String(cfg.rawClient)+",\"writes\":"+String(cfg.writes)+",\"brightness\":"+String(cfg.contrast)+"}";
+ String s="{\"ip\":\""+String(cfg.ip)+"\",\"gateway\":\""+cfg.gateway+"\",\"dns\":\""+cfg.dns+"\",\"netmask\":\""+cfg.netmask+"\",\"client1\":\""+cfg.clients[0]+"\",\"client2\":\""+cfg.clients[1]+"\",\"client3\":\""+cfg.clients[2]+"\",\"ntp\":\""+cfg.ntp+"\",\"auto\":"+String(cfg.autoUpdate)+",\"flip\":"+String(cfg.flip)+",\"clockAuto\":"+String(cfg.clockAuto)+",\"rawClient\":"+String(cfg.rawClient)+",\"writes\":"+String(cfg.writes)+",\"brightness\":"+String(cfg.contrast)+",\"expectedModules\":"+String(unsigned(cfg.expectedModules))+"}";
  json(200,s);});
  web.on("/api/settings",HTTP_POST,[]{if(!auth())return;if(!safeOTA()){json(409,"{\"error\":\"Foglalt vagy zarolt\"}");return;}
   Settings c=cfg;uint32_t contrast,raw;
@@ -486,6 +516,11 @@ void setupHTTP(){
   if(!*c.ip){copyField(c.gateway,"");copyField(c.dns,"");copyField(c.netmask,"255.255.255.0");}
   if(!net::validNetwork(c.ip,c.netmask,c.gateway,c.dns)){json(400,"{\"error\":\"Hibas IP, maszk, atjaro vagy DNS\"}");return;}
   if(!number(web.arg("rawClient"),raw)||raw>3){json(400,"{\"error\":\"Hibas Modbus irasi kliens\"}");return;}c.rawClient=raw;
+  if(web.hasArg("expectedModules")){
+   uint32_t modules=0;
+   if(!number(web.arg("expectedModules"),modules)||!z::moduleCountAllowed(modules)){json(400,"{\"error\":\"Hibas elvart modulszam (0-16)\"}");return;}
+   c.expectedModules=uint8_t(modules);
+  }
   c.contrast=contrast;c.autoUpdate=web.arg("auto")=="1";c.uart=1;c.flip=web.arg("flip")=="1";c.clockAuto=web.arg("clockAuto")=="1";c.writes=web.arg("writes")=="1";
   if(c.autoUpdate&&(!*c.ntp||(*c.ip&&(!*c.gateway||!*c.dns)))){json(400,"{\"error\":\"GitHub OTA: NTP, atjaro es DNS szukseges\"}");return;}
   if(c.clockAuto&&!*c.ntp){json(400,"{\"error\":\"Napi oraszinchronhoz NTP szukseges\"}");return;}
@@ -535,7 +570,7 @@ void serve(Client& c,size_t n){
   else {
    IPAddress writer;
    if(!cfg.rawClient||!cfg.writes||!writer.fromString(cfg.clients[cfg.rawClient-1])||c.conn.remoteIP()!=writer||!lan(writer))err=z::Error::Function;
-   else if(!writeEnabled()||soc.locked()||clockLocked||prefs.isKey("pending"))err=z::Error::Busy;
+   else if(!writeEnabled()||soc.locked()||clockLocked||prefs.isKey("pending")||(cfg.expectedModules&&z::selectorOverlap(r.start,r.count)))err=z::Error::Busy;
    else {err=static_cast<z::Error>(bus.rawWrite(c.b,n,r));logEvent("modbus",writeResult.c_str(),r.start);}
   }
  }
@@ -566,15 +601,37 @@ void pollTCP(){
 }
 void display(){
  if(!displayReady)return;
- oled.setRotation(cfg.flip?2:0);oled.clearDisplay();oled.setTextSize(1);oled.setTextColor(SSD1306_WHITE);oled.setCursor(0,0);
+ oled.setRotation(cfg.flip?2:0);oled.clearDisplay();oled.setTextSize(1);oled.setTextColor(SSD1306_WHITE);oled.setTextWrap(true);oled.setCursor(0,0);
+ const uint32_t now=millis();
+ const unsigned page=(now/5000)%(3+(moduleScan.expected+3)/4);
+ if(!provisioning&&!configFault&&page>=3){
+  oled.setTextWrap(false);oled.print("AKKU ");if(moduleScan.countsFresh(now))oled.print(moduleScan.active);else oled.print("--");
+  oled.print("/");oled.print(moduleScan.expected);oled.print(" TOT ");
+  if(moduleScan.countsFresh(now))oled.println(moduleScan.total);else oled.println("--");
+  if(moduleScan.mismatch(now)||moduleScan.incompatible(now))oled.println("! MODULSZAM HIBA");
+  else oled.println(moduleScan.scanning()?"Olvasas...":"Modul SOC");
+  const unsigned first=(page-3)*4;
+  for(unsigned i=first;i<moduleScan.expected&&i<first+4;++i){
+   const int y=16+(i-first)*12;
+   oled.setCursor(0,y);oled.print("M");oled.print(i+1);
+   oled.drawRect(25,y,68,8,SSD1306_WHITE);
+   oled.setCursor(97,y);
+   if(moduleScan.sampleFresh(i,now)){
+    const int value=moduleScan.samples[i].soc;
+    if(value)oled.fillRect(26,y+1,(66*value+99)/100,6,SSD1306_WHITE);
+    oled.print(value);oled.print("%");
+   }else oled.print("--");
+  }
+  oled.display();return;
+ }
  oled.println("ZOLEE SOFAR");
  if(provisioning){oled.println("WiFi SETUP");oled.println(WiFi.softAPSSID());oled.println("192.168.4.1");oled.println(trying?"Connecting...":"Open setup");}
  else if(configFault){oled.println("CONFIG ERROR");oled.println("USB service");}
- else if((millis()/5000)%3==0){oled.println("WiFi");oled.println(cfg.ssid);oled.println(online?WiFi.localIP().toString():String("Offline"));if(online){oled.print("RSSI ");oled.println(WiFi.RSSI());}oled.println(online?"Modbus TCP 13031":"Reconnecting");}
- else if((millis()/5000)%3==1){oled.print("CH343: ");oled.println(!uartReady?"UART ERR":hasBusOK&&millis()-lastBusOK<15000?"OK":"NO DATA");
+ else if(page==0){oled.println("WiFi");oled.println(cfg.ssid);oled.println(online?WiFi.localIP().toString():String("Offline"));if(online){oled.print("RSSI ");oled.println(WiFi.RSSI());}oled.println(online?"Modbus TCP 13031":"Reconnecting");}
+ else if(page==1){oled.print("CH343: ");oled.println(!uartReady?"UART ERR":hasBusOK&&millis()-lastBusOK<LINK_FRESH_MS?"OK":"NO DATA");
  oled.print(cfg.serial.baud);oled.print(" ");oled.println(stopLabel(cfg.serial.stop));
- oled.print("Min SOC: ");if(cacheValid&&millis()-cacheAt<15000&&z::validBlock(cached,Z_BATTERY_ID)){oled.print(100-cached[z::DI]);oled.println("%");}else oled.println("--");
- oled.println((soc.locked()||clockLocked)?"WRITE LOCKED":operationBusy()?"WORKING":writeEnabled()?"SOC enabled":"READ ONLY");oled.print("OK ");oled.print(successful);oled.print(" ERR ");oled.println(failed);}
+ oled.print("Min SOC: ");if(cacheValid&&millis()-cacheAt<BATTERY_FRESH_MS&&z::validBlock(cached,Z_BATTERY_ID)){oled.print(100-cached[z::DI]);oled.println("%");}else oled.println("--");
+ oled.println((soc.locked()||clockLocked)?"WRITE LOCKED":operationBusy()?"WORKING":writeEnabled()?"SOC enabled":"READ ONLY");oled.print("OK ");oled.print(successful);oled.print(" ERR ");oled.println(failed);if(moduleScan.mismatch(now)||moduleScan.incompatible(now))oled.println("! MODULSZAM HIBA");}
  else {oled.println(VERSION);oled.print("Up ");oled.print(millis()/1000);oled.println(" s");oled.println(otaResult.substring(0,42));}
  oled.display();
 }
@@ -668,6 +725,11 @@ void setup(){
    const size_t len=settingsStore.getBytesLength("config");
    bool loaded=false;
    if(len==sizeof cfg)loaded=settingsStore.getBytes("config",&cfg,sizeof cfg)==sizeof cfg;
+   else if(len==sizeof(SettingsV7)){
+    SettingsV7 old{};
+    loaded=settingsStore.getBytes("config",&old,sizeof old)==sizeof old&&
+     migrateSettings(old,cfg)&&saveSettings(settingsStore,cfg);
+   }
    else if(len==sizeof(SettingsV6)){
     SettingsV6 old{};
     loaded=settingsStore.getBytes("config",&old,sizeof old)==sizeof old&&
@@ -703,8 +765,8 @@ void loop(){
  bool connected=networkConfigured&&WiFi.status()==WL_CONNECTED&&privateIP(WiFi.localIP());
  if(connected){configuredIP=WiFi.localIP();mask=WiFi.subnetMask();connected=net::host(networkValue(configuredIP),networkValue(mask));
   allowed=allowed2=allowed3=IPAddress(0,0,0,0);allowed.fromString(cfg.clients[0]);allowed2.fromString(cfg.clients[1]);allowed3.fromString(cfg.clients[2]);}
- if(connected&&!online)applyWiFiRadioProfile();
- if(!connected&&online)++wifiDisconnects;
+ if(connected&&!online){applyWiFiRadioProfile();lastPoll=millis()-BATTERY_POLL_MS;}
+ if(!connected&&online){++wifiDisconnects;moduleScan.offline();}
  online=connected;serviceLED();
  if(online&&!services){tcp.begin();web.begin();services=true;}
  if(!online&&services){for(auto &c:clients)reset(c);tcp.end();web.stop();services=false;ntpStarted=false;}
@@ -717,7 +779,8 @@ void loop(){
   if(was&&!soc.busy())logEvent("soc",soc.result,soc.requested);
   if(!soc.busy())tickClock();
  }
- if(online&&commissioned()&&!operationBusy()&&!maintenance()&&millis()-lastPoll>=10000){lastPoll=millis();bus.read(cached);}
+ if(online&&commissioned()&&!operationBusy()&&!maintenance()&&millis()-lastPoll>=BATTERY_POLL_MS){lastPoll=millis();bus.read(cached);}
+ if(online&&commissioned())moduleScan.tick(bus,!operationBusy()&&!maintenance(),writeEnabled()&&!clockLocked&&!prefs.isKey("pending"));
  if(millis()-lastOLED>=1000){lastOLED=millis();display();}
  serviceLED();delay(2);
 }

@@ -15,7 +15,7 @@ inline bool hexString(const char* s,size_t n){if(strlen(s)!=n)return false;for(s
 inline String randomToken(){const char* h="0123456789abcdef";String s;for(int i=0;i<32;i++){uint8_t b=esp_random()&255;s+=h[b>>4];s+=h[b&15];}return s;}
 inline bool validSettings(const Settings& c){
  if(c.magic!=SETTINGS_MAGIC||!validProfile(c.serial)||!memchr(c.ssid,0,sizeof c.ssid)||!memchr(c.pass,0,sizeof c.pass)||!memchr(c.token,0,sizeof c.token)||!memchr(c.ip,0,sizeof c.ip)||!memchr(c.updateHost,0,sizeof c.updateHost)||!memchr(c.updateKey,0,sizeof c.updateKey)||!memchr(c.ntp,0,sizeof c.ntp)||!memchr(c.gateway,0,sizeof c.gateway)||!memchr(c.dns,0,sizeof c.dns)||!memchr(c.netmask,0,sizeof c.netmask))return false;
- if(!*c.ssid||!hexString(c.token,64)||c.uart>1||c.writes>1||c.autoUpdate>1||c.flip>1||c.clockAuto>1||c.rawClient>3||c.reserved6||(c.rawClient&&!c.clients[c.rawClient-1][0]))return false;
+ if(!*c.ssid||!hexString(c.token,64)||c.uart>1||c.writes>1||c.autoUpdate>1||c.flip>1||c.clockAuto>1||c.rawClient>3||c.reserved6||!z::moduleCountAllowed(c.expectedModules)||c.reserved7[0]||c.reserved7[1]||c.reserved7[2]||(c.rawClient&&!c.clients[c.rawClient-1][0]))return false;
  IPAddress a;if(!net::validNetwork(c.ip,c.netmask,c.gateway,c.dns))return false;
  for(auto &s:c.clients)if(!memchr(s,0,sizeof s)||(*s&&!localIP(s,a)))return false;
  if(*c.ntp&&!localIP(c.ntp,a))return false;

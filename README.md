@@ -10,12 +10,14 @@ A konkrét SOFAR HYD 10KTL-3PH + BTS5K rendszeren 2026-12-18-án az N16R8 CH343P
 
 - Kizárólag a CH343P-hez tartozó COM USB-C aljzat csatlakozik az inverterhez. A natív USB csak PC-s szervizre, külön táplálással.
 - OLED: SSD1306 128×64 I2C, 0x3C, 3V3, GND, GPIO5 SDA, GPIO6 SCL. OLED nélkül is működik.
-- RGB: GPIO48. Online zöld, olvasás kék, írás lila, Wi-Fi kiesés piros kettős villogás, RTU hiba narancssárga, OTA fehér. A webes Áttekintésben animált színes LED-jelmagyarázat. Részletek: [N16R8 bekötés](docs/n16r8.md).
+- RGB: GPIO48. Online zöld, olvasás kék, írás lila, Wi-Fi kiesés piros kettős villogás, RTU hiba narancssárga, OTA fehér. A kezdőoldalon, admin token nélkül is látható animált, színes LED-jelmagyarázat. Részletek: [N16R8 bekötés](docs/n16r8.md).
 - A [mért N16R8 ház (M1)](docs/mechanical.md) CAD és Bambu Studio 3MF fájljai elkészültek; fizikai illesztési próba szükséges.
 
 ## Webes kezelés
 
 Nyisd meg a logger IP-címét a 8095-ös porton, pl. `http://192.168.2.7:8095/`. Add meg a setupkor generált admin tokent. Áttekintés, minimum SOC, inverteróra, hálózat, Modbus kliensjogok, OLED fényerő/180° forgatás, UART, NTP, napló és OTA kezelhető. A státusz 5 másodpercenként frissül. Az újraindításokat 30 s után ellenőrzi a böngésző; a mentett IP/token/kliensek megmaradnak a 0.4.6-dev verzióról migrálva. A 115200/8N1.5 profilú, igazolt N16R8 konfigurációban az SOC-írás automatikusan engedélyezett, nyers Modbus-írás és napi óraszinkron külön opt-in.
+
+**Akkumulátormodulok (v1.0.3):** az elvárt modulszám megadásával engedélyezhető, egyébként kikapcsolt. A modulonkénti tényleges SOC az OLED-en és a webfelületen megjelenik; a mérési kör kétpercenként indul. A minimum-SOC konfiguráció automatikus olvasása percenként történik. [Részletes beállítás és Loxone-átállás](docs/module-monitor.md).
 
 **SOC:** 10–99 egész százalék (az EOD további korlátot határoz meg). SOC itt a beállított minimum, nem a mért töltöttség! Két friss, teljes 19 regiszteres olvasás, változatlan többi paraméter, csak DOD és átmeneti control módosítása. Egy FC16, tartós mentés előtte, két teljes visszaolvasás utána. Már beállított értéknél nincs FC16. Bizonytalan írásnál nincs automatikus újraküldés; a zárolás csak ellenőrzéssel oldható.
 
