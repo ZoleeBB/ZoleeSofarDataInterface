@@ -1,3 +1,5 @@
+> **Új, mért M1 konstrukció:** [Zolee Sofar Gateway — N16R8](measured/README.md). Az alábbi korábbi prototípus archivált, fájljai változatlanok.
+
 # N16R8 ház – 44 × 118 × 30 mm, előzetes illesztési prototípus
 
 ![CAD előnézet – hátlap, előlap optikai ablakokkal, hollandi és nyak](preview.jpg)

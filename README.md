@@ -11,7 +11,7 @@ A konkrét SOFAR HYD 10KTL-3PH + BTS5K rendszeren 2026-12-18-án az N16R8 CH343P
 - Kizárólag a CH343P-hez tartozó COM USB-C aljzat csatlakozik az inverterhez. A natív USB csak PC-s szervizre, külön táplálással.
 - OLED: SSD1306 128×64 I2C, 0x3C, 3V3, GND, GPIO5 SDA, GPIO6 SCL. OLED nélkül is működik.
 - RGB: GPIO48. Online zöld, olvasás kék, írás lila, Wi-Fi kiesés piros kettős villogás, RTU hiba narancssárga, OTA fehér. A webes Áttekintésben animált színes LED-jelmagyarázat. Részletek: [N16R8 bekötés](docs/n16r8.md).
-- A [N16R8 ház](docs/mechanical.md) méretpontosítása külön feladat.
+- A [mért N16R8 ház (M1)](docs/mechanical.md) CAD és Bambu Studio 3MF fájljai elkészültek; fizikai illesztési próba szükséges.
 
 ## Webes kezelés
 

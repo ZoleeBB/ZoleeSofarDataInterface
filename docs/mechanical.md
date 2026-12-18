@@ -1,7 +1,7 @@
-# N16R8 ház
+# N16R8 ház – Zolee Sofar Gateway M1
 
-Az aktuális előzetes konstrukció és nyomtatható fájlok: [mechanical/n16r8](../mechanical/n16r8/README.md).
+A ténylegesen mért 2026-12-18-i alkatrészméreteket alkalmazó M1 konstrukció: [részletes mechanikai leírás](../mechanical/n16r8/measured/README.md), [3MF projekt](../mechanical/n16r8/measured/Zolee_Sofar_Gateway_M1.3mf), [CAD](../mechanical/n16r8/measured/enclosure.scad).
 
-A doboz véglegesítése a firmware stabilizálása után, a ténylegesen mért mechanikai adatokkal történik. A jelen kiadás nem változtat a CAD/3MF fájlokon.
+A ház 50 × 124 × 30 mm, négy 4,5 × 20 mm-es süllyesztett facsavarral, külön sík, felfelé nyomtatandó gravírozott előlappal. Az OLED és RGB ablak azonos 1,2 mm vastag; a fényárnyékoló cső sötét és üreges. A COM USB-C aljzat marad, az USB-A adaptert a nyak tartja, a fémdugó 10 mm-rel nyúlik túl a hollandi külső síkján. Az összes háló ellenőrzött, fizikai illesztési és szeletelési próba még szükséges. Nincs IP-minősítés.
 
-Szükséges mérések: PCB szélesség, hossz, vastagság, alkatrészmagasság; OLED méret és rögzítés; LED pontos x/y/z helye; a COM aljzatba csatlakoztatott USB-C dugó teljes kiállása, szélessége és magassága, kábel hajlítási sugara, hollandi illeszkedése. A tulajdonos döntése alapján a COM USB-C aljzat marad, nincs közvetlen forrasztás. Az OLED és a panel ne érjen egymáshoz; az RGB LED a kijelzőn kívül, a fronton saját átlátszó fényvezetőt kapjon. Az antenna közelében ne legyen árnyékoló fém vagy vezeték. Kültéri használat előtt az anyag, tömítés, párakicsapódás és hőterhelés ellenőrzendő; a prototípusnak nincs IP-minősítése.
+A [korábbi prototípus](../mechanical/n16r8/README.md) megmarad, CAD/3MF fájljai változatlanok.
