@@ -19,15 +19,16 @@ OTA migrációkor a korábbi beállítások megmaradnak, a modulfigyelés alapé
 | FC03 | 24580 | Aktív modulszám |
 | FC03 | 24736 | Összes modulszám |
 | FC16 | 36896 | Egy regiszter, 0, 256, 512… |
+| FC03 | 36896 | Modulválasztó kontrollszó visszaolvasása és ellenőrzése |
 | FC03 | 36986 | Kiválasztott modul SOC, 0–100 egész százalék |
 
-Az összesített SOC önálló, csak olvasó lekérdezése 120 másodpercenként fut, a modulfigyelés beállításától és a kiválasztott modultól függetlenül. Hibás vagy elavult értéknél a webes kártya nem mutat százalékot. A modulonkénti mérési kör indulása kétpercenként történik. Sikeres modulválasztó nyugta után 22 másodperc várakozás, majd SOC-olvasás következik. A várakozás nem blokkolja a többi műveletet, az RTU tranzakciók sorosak. Ha egy kör 120 másodpercnél tovább tart, az új kör csak az előző befejezése után indul. Sikertelen választás vagy érvénytelen SOC esetén az érintett érték hiányzó (nem 0%).
+Az összesített SOC önálló, csak olvasó lekérdezése 120 másodpercenként fut, a modulfigyelés beállításától és a kiválasztott modultól függetlenül. Hibás vagy elavult értéknél a webes kártya nem mutat százalékot. A modulonkénti mérési kör indulása kétpercenként történik. Sikeres FC16 nyugta után 1 másodperc várakozás következik, majd FC03-mal visszaolvassa a 36896-os kontrollszót. Csak a kért értékkel pontosan egyező visszaolvasás után olvassa a 36986-os SOC-regisztert. Eltérés/kommunikációs hiba esetén legfeljebb három visszaolvasási kísérlet történik, egymástól 1 másodpercre; nincs újabb FC16 ismétlés. Sikertelen ellenőrzésnél a modul SOC-ja hiányzó. A következő modul kiválasztása előtt szintén 1 másodpercet vár a gateway. A rövid időzítés éles ellenőrzését a korábbi modulértékekkel való összevetés igazolja; a kontrollszó-egyezés önmagában nem bizonyítja az inverter belső adatfrissítését. A várakozás nem blokkolja a többi műveletet, az RTU tranzakciók sorosak. Ha egy kör 120 másodpercnél tovább tart, az új kör csak az előző befejezése után indul. Sikertelen választás vagy érvénytelen SOC esetén az érintett érték hiányzó (nem 0%).
 
 Ha az aktív modulszám eltér az elvárttól, vagy az összes modulszám kisebb az aktívnál, a gateway figyelmeztet és nem rendel bizonytalan SOC-értékeket a modulokhoz. A következő mérési körben újra ellenőrzi a darabszámokat. Az OLED és a webfelület a RAM-ban tárolt eredményeket jeleníti meg; a kijelzés nem indít extra Modbus-tranzakciókat.
 
 ## API
 
-A hitelesített `GET /api/status` és a napló `state` objektumában a `modules` mező tartalmazza az `expected`, `active`, `total`, `warning`, `scanning`, `result`, `soc`, `pack_soc` adatokat. A `pack_soc` a teljes akkumulátortorony 1544-es regiszterből olvasott SOC-ja (null, ha nincs friss mérés). A `soc` tömb nullás indexe az első modul; `null` jelentése hiányzó vagy elavult mérés, a 0 érvényes százalékérték. A hosszú mérési körök és a frissességi idő dinamikusan követik a konfigurált modulszámot.
+A hitelesített `GET /api/status` és a napló `state` objektumában a `modules` mező tartalmazza az `expected`, `active`, `total`, `warning`, `scanning`, `result`, `soc`, `pack_soc`, `last_round_ms` adatokat. A `last_round_ms` a legutóbbi befejezett mérési kör időtartama ezredmásodpercben (null az első befejezésig). A `pack_soc` a teljes akkumulátortorony 1544-es regiszterből olvasott SOC-ja (null, ha nincs friss mérés). A `soc` tömb nullás indexe az első modul; `null` jelentése hiányzó vagy elavult mérés, a 0 érvényes százalékérték. A hosszú mérési körök és a frissességi idő dinamikusan követik a konfigurált modulszámot.
 
 A `/api/settings` oldalon az `expectedModules` egész szám a konfiguráció része.
 

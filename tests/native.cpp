@@ -29,19 +29,37 @@ void step(Soc& s,Bus& b,Storage& st){b.t+=20000;s.tick(b.t,b,st,1,0);}
 void finish(Soc& s,Bus& b,Storage& st){for(int i=0;i<20&&s.busy();i++)step(s,b,st);}
 struct ModuleBus {
  uint32_t t=0,lastSelectedAt=0;uint16_t active=3,total=3,pack=48;
- uint8_t selected=0;int failIndex=-1;uint16_t failAddress=0;
+ uint8_t selected=0;int failIndex=-1,wrongIndex=-1,delayedReads=0,currentReads=0;
+ uint16_t failAddress=0;bool confirmed=false;
  std::vector<uint16_t> selects,reads;
  uint32_t now()const{return t;}
- bool selectModule(uint8_t i){selects.push_back(selectorValue(i));selected=i;lastSelectedAt=t+=100;return i!=failIndex;}
+ bool selectModule(uint8_t i){
+  selects.push_back(selectorValue(i));selected=i;lastSelectedAt=t+=100;
+  currentReads=0;confirmed=false;return i!=failIndex;
+ }
  bool readModule(uint16_t address,uint16_t& value){
   reads.push_back(address);if(address==failAddress)return false;
   if(address==MODULE_ACTIVE)value=active;
   else if(address==MODULE_TOTAL)value=total;
   else if(address==PACK_SOC)value=pack;
-  else {assert(address==MODULE_SOC&&uint32_t(t-lastSelectedAt)>=MODULE_SETTLE_MS);value=selected==0?0:selected==1?48:100;}
+  else if(address==MODULE_SELECT){
+   assert(uint32_t(t-lastSelectedAt)>=MODULE_SETTLE_MS);
+   if(selected==wrongIndex||currentReads++<delayedReads){value=0xffff;return true;}
+   value=selectorValue(selected);confirmed=true;
+  }
+  else {
+   assert(address==MODULE_SOC&&confirmed&&uint32_t(t-lastSelectedAt)>=MODULE_SETTLE_MS);
+   value=selected==0?0:selected==1?48:100;
+  }
   return true;
  }
 };
+void counts(ModuleScan& s,ModuleBus& b){s.tick(b,true,true);s.tick(b,true,true);}
+void completeModule(ModuleScan& s,ModuleBus& b){
+ s.tick(b,true,true);assert(s.stage==ModuleStage::Verify);b.t+=MODULE_SETTLE_MS;
+ s.tick(b,true,true);assert(s.stage==ModuleStage::Read);s.tick(b,true,true);
+ if(s.scanning()){assert(s.stage==ModuleStage::Gap);b.t+=MODULE_GAP_MS;s.tick(b,true,true);}
+}
 void packSocTests(){
  static_assert(PACK_SOC==1544&&PACK_SOC_POLL_MS==120000&&PACK_SOC_FRESH_MS>PACK_SOC_POLL_MS);
  ModuleBus b;PackSocPoll p;
@@ -63,29 +81,55 @@ void moduleTests(){
  static_assert(moduleCountAllowed(0)&&moduleCountAllowed(16)&&!moduleCountAllowed(17));
  {SettingsV7 old;std::strcpy(old.token,"example");old.autoUpdate=1;old.clockAuto=1;std::strcpy(old.gateway,"10.0.0.1");std::strcpy(old.dns,"10.0.0.2");Settings n;
   assert(migrateSettings(old,n)&&n.expectedModules==0&&n.autoUpdate&&n.clockAuto&&!strcmp(n.token,old.token)&&!strcmp(n.gateway,old.gateway)&&!strcmp(n.dns,old.dns));}
- {ModuleScan s;ModuleBus b;s.reset(3);
-  s.tick(b,true,true);s.tick(b,true,true);
+ {ModuleScan s;ModuleBus b;s.reset(3);counts(s,b);
   for(unsigned i=0;i<3;i++){
    s.tick(b,true,true);const size_t reads=b.reads.size();
    b.t+=MODULE_SETTLE_MS-1;s.tick(b,true,true);assert(b.reads.size()==reads);
    b.t++;s.tick(b,false,true);assert(b.reads.size()==reads);s.tick(b,true,true);
+   assert(b.reads.back()==MODULE_SELECT&&s.stage==ModuleStage::Read);
+   s.tick(b,true,true);assert(b.reads.back()==MODULE_SOC);
    assert(s.sampleFresh(i,b.t)&&s.samples[i].soc==(i==0?0:i==1?48:100));
+   if(i<2){
+    assert(s.stage==ModuleStage::Gap);
+    b.t+=MODULE_GAP_MS-1;s.tick(b,true,true);assert(b.selects.size()==i+1);
+    b.t++;s.tick(b,true,true);assert(s.stage==ModuleStage::Select);
+   }
   }
   assert(!s.scanning()&&!strcmp(s.result,"complete")&&(b.selects==std::vector<uint16_t>{0,256,512}));
-  b.t=119999;s.tick(b,true,true);assert(b.reads.size()==5);
+  assert(s.hasDuration&&s.lastDurationMs==5300);
+  assert((b.reads==std::vector<uint16_t>{MODULE_ACTIVE,MODULE_TOTAL,MODULE_SELECT,MODULE_SOC,MODULE_SELECT,MODULE_SOC,MODULE_SELECT,MODULE_SOC}));
+  b.t=119999;s.tick(b,true,true);assert(b.reads.size()==8);
   b.t=120000;s.tick(b,true,true);assert(b.reads.back()==MODULE_ACTIVE&&s.scanning());
-  b.active=2; // atomic count pair remains previous until total is read
-  assert(s.active==3);
-  s.offline();assert(!s.sampleFresh(0,b.t)&&!s.countsFresh(b.t));s.tick(b,true,true);s.tick(b,true,true);
+  b.active=2;assert(s.active==3);
+  s.offline();assert(!s.hasDuration&&!s.sampleFresh(0,b.t)&&!s.countsFresh(b.t));counts(s,b);
   assert(s.mismatch(b.t)&&!s.scanning()&&!strcmp(s.result,"count_mismatch"));
  }
  {ModuleScan s;ModuleBus b;s.reset(3);s.tick(b,true,false);s.tick(b,true,false);assert(b.selects.empty()&&!strcmp(s.result,"selector_disabled"));}
- {ModuleScan s;ModuleBus b;b.failAddress=MODULE_ACTIVE;s.reset(3);s.tick(b,true,true);s.tick(b,true,true);assert(b.selects.empty()&&!s.countsFresh(b.t));}
- {ModuleScan s;ModuleBus b;b.failIndex=0;s.reset(3);s.tick(b,true,true);s.tick(b,true,true);s.tick(b,true,true);assert(b.reads.size()==2&&!s.sampleFresh(0,b.t)&&s.index==1);
-  s.tick(b,true,true);b.t+=MODULE_SETTLE_MS;s.tick(b,true,true);assert(s.sampleFresh(1,b.t));}
+ {ModuleScan s;ModuleBus b;b.failAddress=MODULE_ACTIVE;s.reset(3);counts(s,b);assert(b.selects.empty()&&!s.countsFresh(b.t));}
+ // Failed FC16 must not be followed by a SOC read.
+ {ModuleScan s;ModuleBus b;b.failIndex=0;s.reset(3);counts(s,b);s.tick(b,true,true);assert(b.reads.size()==2&&!s.sampleFresh(0,b.t)&&s.index==1);
+  b.t+=MODULE_GAP_MS;s.tick(b,true,true);completeModule(s,b);assert(s.sampleFresh(1,b.t));}
+ // Readback can lag; retry only reads with a bounded delay, never FC16 again.
+ {ModuleScan s;ModuleBus b;b.delayedReads=1;s.reset(3);counts(s,b);s.tick(b,true,true);
+  b.t+=MODULE_SETTLE_MS;s.tick(b,true,true);assert(s.stage==ModuleStage::Verify&&b.selects.size()==1);
+  b.t+=MODULE_SETTLE_MS-1;const auto n=b.reads.size();s.tick(b,true,true);assert(b.reads.size()==n);
+  b.t++;s.tick(b,true,true);assert(s.stage==ModuleStage::Read&&b.selects.size()==1);
+  s.tick(b,true,true);assert(s.sampleFresh(0,b.t));}
+ // A mismatch or unreadable selector cannot publish a stale module SOC.
+ for(bool noReply:{false,true}){
+  ModuleScan s;ModuleBus b;if(noReply)b.failAddress=MODULE_SELECT;else b.wrongIndex=0;
+  s.reset(3);counts(s,b);s.tick(b,true,true);
+  for(uint8_t i=0;i<MODULE_VERIFY_ATTEMPTS;i++){b.t+=MODULE_SETTLE_MS;s.tick(b,true,true);}
+  assert(s.index==1&&s.stage==ModuleStage::Gap&&!s.sampleFresh(0,b.t)&&b.selects.size()==1);
+  assert(std::count(b.reads.begin(),b.reads.end(),MODULE_SOC)==0&&std::count(b.reads.begin(),b.reads.end(),MODULE_SELECT)==MODULE_VERIFY_ATTEMPTS);
+ }
+ // Timer rollover and a long/busy round must never start a second scan.
  {ModuleScan s;ModuleBus b;b.t=0xfffff000u;b.active=b.total=6;s.reset(6);
-  s.tick(b,true,true);s.tick(b,true,true);
-  for(unsigned i=0;i<6;i++){s.tick(b,true,true);b.t+=MODULE_SETTLE_MS;s.tick(b,true,true);}
+  counts(s,b);completeModule(s,b);b.t+=120000;s.tick(b,true,true);
+  assert(s.scanning()&&b.selects.size()==2&&s.index==1);
+  b.t+=MODULE_SETTLE_MS;s.tick(b,true,true);s.tick(b,true,true);
+  b.t+=MODULE_GAP_MS;s.tick(b,true,true);
+  for(unsigned i=2;i<6;i++)completeModule(s,b);
   assert(b.selects.size()==6&&!s.scanning()&&s.sampleFresh(5,b.t));s.tick(b,true,true);assert(s.scanning()&&b.selects.size()==6);}
  {ModuleScan s;ModuleBus b;s.reset(0);s.tick(b,true,true);assert(b.reads.empty()&&b.selects.empty());}
 }
