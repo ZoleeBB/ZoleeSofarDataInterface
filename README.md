@@ -2,7 +2,7 @@
 
 Helyi SOFAR HYD inverter USB–Modbus átjáró és akkumulátorvezérlő ESP32-S3-on. A gyári logger helyére csatlakozik, felhő és Synology köztes szolgáltatás nélkül.
 
-**v1.0.0 – HESTORE N16R8 (16 MB flash, 8 MB PSRAM, integrált CH343P).** A korábbi XIAO és D1 mini fejlesztési utak lezárultak; a régi kiadások és a mechanikai tervek megmaradnak a Git történetében / tárolóban. A firmware kizárólag N16R8-ra készül.
+**v1.0.0 – HESTORE N16R8 (16 MB flash, 8 MB PSRAM, integrált CH343P).** A firmware kizárólag N16R8-ra készül.
 
 ## Igazolt hardver
 
@@ -11,7 +11,7 @@ A konkrét SOFAR HYD 10KTL-3PH + BTS5K rendszeren 2026-12-18-án az N16R8 CH343P
 - Kizárólag a CH343P-hez tartozó COM USB-C aljzat csatlakozik az inverterhez. A natív USB csak PC-s szervizre, külön táplálással.
 - OLED: SSD1306 128×64 I2C, 0x3C, 3V3, GND, GPIO5 SDA, GPIO6 SCL. OLED nélkül is működik.
 - RGB: GPIO48. Online zöld, olvasás kék, írás lila, Wi-Fi kiesés piros kettős villogás, RTU hiba sárga, OTA fehér. Részletek: [N16R8 bekötés](docs/n16r8.md).
-- A mechanikai terveket ez a kiadás nem módosítja.
+- A [N16R8 ház](docs/mechanical.md) méretpontosítása külön feladat.
 
 ## Webes kezelés
 
@@ -64,4 +64,4 @@ node tests/web_restart.js
 python tools/ch343_probe.py self-test
 ```
 
-A GitHub Actions ellenőrzi és csomagolja az N16R8 firmware-t. A 0.4.x üzembehelyezési dokumentáció historikus: [verification.md](docs/verification.md), [USB capture](docs/usb-capture-hu.md).
+A GitHub Actions ellenőrzi és csomagolja az N16R8 firmware-t. A mért kommunikációs eredmények és elfogadási kritériumok: [Ellenőrzési jegyzőkönyv](docs/verification.md).
