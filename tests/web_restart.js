@@ -35,6 +35,9 @@ function app(){
 (async()=>{
  let a=app(),checks=0;
  assert(html.includes('id="resetReason"')&&html.includes('id="oledErrors"')&&html.includes('id="oledLastError"'));
+ assert(html.includes('name="displayEnabled" type="checkbox"'));
+ assert(src.includes("form.set('displayEnabled',e.target.elements.displayEnabled.checked?'1':'0')"));
+ assert.equal(a.run("oledStateText({display_status:'disabled',display_present:false})"),'Kikapcsolva');
  assert.match(a.run("resetReasonText('brownout')"),/tápfeszültség/);
  assert.equal(a.run("resetReasonText('software')"),'Szoftveres újraindítás');
  assert.match(a.run("oledStateText({display_status:'retry',display_present:false})"),/újrapróbálkozás/);

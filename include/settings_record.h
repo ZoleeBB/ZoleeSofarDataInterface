@@ -13,7 +13,8 @@ struct SettingsV4 {
 constexpr uint32_t SETTINGS_V5_MAGIC=0x5a444935;
 constexpr uint32_t SETTINGS_V6_MAGIC=0x5a444936;
 constexpr uint32_t SETTINGS_V7_MAGIC=0x5a444937;
-constexpr uint32_t SETTINGS_MAGIC=0x5a444938;
+constexpr uint32_t SETTINGS_V8_MAGIC=0x5a444938;
+constexpr uint32_t SETTINGS_MAGIC=0x5a444939;
 constexpr bool supportedBaud(uint32_t baud){
  return baud==4800||baud==9600||baud==19200||baud==38400||baud==57600||baud==115200;
 }
@@ -42,17 +43,30 @@ struct SettingsV7:SettingsV6 {
  char gateway[16]{},dns[16]{},netmask[16]="255.255.255.0";
  SettingsV7(){magic=SETTINGS_V7_MAGIC;}
 };
-struct Settings:SettingsV7 {
+struct SettingsV8:SettingsV7 {
  uint8_t expectedModules=0,reserved7[3]{};
+ SettingsV8(){magic=SETTINGS_V8_MAGIC;}
+};
+struct Settings:SettingsV8 {
+ uint8_t displayEnabled=1,reserved8[3]{};
  Settings(){magic=SETTINGS_MAGIC;}
 };
+inline bool validDisplaySetting(const Settings& c){
+ return c.displayEnabled<=1&&!c.reserved8[0]&&!c.reserved8[1]&&!c.reserved8[2];
+}
 static_assert(std::is_trivially_copyable<Settings>::value,"NVS record must be trivially copyable");
-static_assert(sizeof(SettingsV4)==336&&sizeof(SettingsV5)==344&&sizeof(SettingsV6)==348&&sizeof(SettingsV7)==396&&sizeof(Settings)==400,"NVS ABI");
+static_assert(sizeof(SettingsV4)==336&&sizeof(SettingsV5)==344&&sizeof(SettingsV6)==348&&sizeof(SettingsV7)==396&&sizeof(SettingsV8)==400&&sizeof(Settings)==404,"NVS ABI");
 inline void retireLocalUpdate(Settings& next){
  next.autoUpdate=0;
  for(auto& c:next.updateHost)c=0;
  for(auto& c:next.updateKey)c=0;
  next.updatePort=8080;
+}
+inline bool migrateSettings(const SettingsV8& old,Settings& out){
+ if(old.magic!=SETTINGS_V8_MAGIC||!validProfile(old.serial))return false;
+ Settings next{};static_cast<SettingsV8&>(next)=old;next.magic=SETTINGS_MAGIC;
+ // Existing users retain the previous enabled-by-default OLED behavior.
+ out=next;return true;
 }
 inline bool migrateSettings(const SettingsV7& old,Settings& out){
  if(old.magic!=SETTINGS_V7_MAGIC||!validProfile(old.serial))return false;

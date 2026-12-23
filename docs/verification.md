@@ -61,3 +61,6 @@ A táblázat éles eredményei az adott inverterre és panelre vonatkoznak; új 
 A natív teszt ellenőrzi a késleltetett indulást (a millis() átfordulásakor is), a sikeres inicializálás és az első teljes képkocka sorrendjét, a 0/180° és a 90/270° pixelcímzést, a hiányzó OLED, buszindítás, címzés, adatküldés és bekapcsolás hibájának kezelését, az 5 másodperces újrapróbálkozást és helyreállítást. Egy főciklusban legfeljebb egy I2C csomagot küld a meghajtó. A webes teszt a reset- és OLED státuszcímkéket is ellenőrzi.
 
 Fizikai ellenőrzés szükséges: legalább tíz hidegindítás az inverter USB-jéről, OLED nélkül és OLED-del, stabil 3V3 ellenőrzése; kijelző összes lapja, fényerő, forgatás; OLED kommunikációs hiba után helyreállítás, miközben az inverterolvasás és a Modbus TCP elérhető. A reset oka az Áttekintés és napló segítségével ellenőrizhető. A 2,9 V-os tápfeszültségesést szoftveres teszt nem minősíti megoldottnak.
+
+## v1.0.7 – OLED ki/be kapcsolás
+Natív teszt: V8 beállításmigráció, engedélyező mező validálása, tiltott állapotban 0 I2C tranzakció és 0 újrapróbálkozás, megszakított retry, webes jelölőnégyzet és explicit 0/1 küldése. Fizikai próba: OLED kikapcsolása, mentés/újraindítás, hibaszámláló 0; új OLED csatlakoztatása áramtalanítva, visszaengedélyezés.

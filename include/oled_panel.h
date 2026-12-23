@@ -40,6 +40,7 @@ struct OledService {
  uint32_t due=0;
  size_t offset=0;
 
+ void disable(){ready=false;stage=OledStage::Disabled;offset=0;}
  void start(uint32_t now){stage=OledStage::Wait;due=now+OLED_START_MS;}
  const char* status()const{
   if(stage==OledStage::Disabled)return "disabled";
