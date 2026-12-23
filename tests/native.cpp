@@ -5,6 +5,7 @@
 #include "settings_record.h"
 #include "network_policy.h"
 #include "modules.h"
+#include "oled_panel.h"
 #include <vector>
 #include "ota_policy.h"
 #include <cstring>
@@ -133,8 +134,65 @@ void moduleTests(){
   assert(b.selects.size()==6&&!s.scanning()&&s.sampleFresh(5,b.t));s.tick(b,true,true);assert(s.scanning()&&b.selects.size()==6);}
  {ModuleScan s;ModuleBus b;s.reset(0);s.tick(b,true,true);assert(b.reads.empty()&&b.selects.empty());}
 }
+struct FakeOledBus {
+ struct Packet {uint8_t control;std::vector<uint8_t> data;};
+ std::vector<Packet> packets;
+ unsigned starts=0;uint8_t beginError=0,sendError=0;bool present=true;
+ uint8_t begin(){++starts;return beginError;}
+ uint8_t send(uint8_t control,const uint8_t* data,size_t n){
+  packets.push_back({control,std::vector<uint8_t>(data,data+n)});
+  if(!present)return 2;
+  const uint8_t e=sendError;sendError=0;return e;
+ }
+};
+void oledTests(){
+ OledFrame f;
+ f.pixel(0,0,0,1);f.pixel(0,7,0,1);f.pixel(127,63,0,1);
+ assert(f.bytes[0]==0x81&&f.bytes[1023]==0x80);
+ f.pixel(0,0,0,2);f.pixel(0,7,0,0);assert(f.bytes[0]==0);
+ f.clear();f.pixel(0,0,2,1);assert(f.bytes[1023]==0x80);
+ f.pixel(127,63,2,1);assert(f.bytes[0]==1);
+ f.pixel(-1,0,0,1);f.pixel(128,0,0,1);f.pixel(0,64,0,1);
+ f.clear();f.pixel(0,0,1,1);f.pixel(0,0,3,1);
+ assert(f.bytes[127]==1&&f.bytes[896]==0x80);
+ f.clear();
+ OledService d;FakeOledBus bus;uint32_t t=0xffffff00u;unsigned renders=0;
+ auto render=[&](){++renders;f.clear();f.bytes[1023]=0xA5;};
+ auto tick=[&](){const auto n=bus.packets.size();d.tick(t,bus,f,64,render);assert(bus.packets.size()-n<=1);};
+ tick();assert(bus.starts==0&&!strcmp(d.status(),"disabled"));
+ d.start(t);tick();t+=OLED_START_MS-1;tick();assert(bus.starts==0);
+ ++t;bus.present=false;tick();assert(d.attempts==1&&d.errors==1&&d.lastError==2&&!d.ready&&!strcmp(d.status(),"retry"));
+ t+=OLED_RETRY_MS-1;tick();assert(bus.starts==1);
+ ++t;bus.beginError=255;tick();assert(d.errors==2&&d.lastError==255&&d.attempts==2);
+ t+=OLED_RETRY_MS;bus.present=true;bus.beginError=0;
+ tick();assert(d.attempts==3&&!d.ready&&d.stage==OledStage::Address);
+ assert(bus.packets.back().control==0&&bus.packets.back().data.front()==0xAE);
+ assert(bus.packets.back().data[16]==0x81&&bus.packets.back().data[17]==64);
+ ++t;tick();assert(renders==1&&bus.packets.back().data==std::vector<uint8_t>({0x21,0,127,0x22,0,7}));
+ for(size_t i=0;i<OLED_FRAME_BYTES/OLED_CHUNK_BYTES;i++){
+  ++t;tick();assert(!d.ready&&bus.packets.back().control==0x40&&bus.packets.back().data.size()==OLED_CHUNK_BYTES);
+ }
+ assert(bus.packets.back().data.back()==0xA5&&d.stage==OledStage::Enable);
+ ++t;tick();assert(d.ready&&d.errors==2&&!strcmp(d.status(),"ready"));
+ assert(bus.packets.back().data==std::vector<uint8_t>{0xAF});
+ const auto n=bus.packets.size();t+=OLED_REFRESH_MS-1;tick();assert(bus.packets.size()==n);
+ ++t;tick();assert(renders==2&&d.ready);
+ ++t;bus.sendError=5;tick();assert(!d.ready&&d.errors==3&&d.lastError==5&&d.stage==OledStage::Wait);
+ t+=OLED_RETRY_MS-1;tick();assert(d.attempts==3);
+ ++t;tick();assert(d.attempts==4);++t;tick();
+ for(size_t i=0;i<OLED_FRAME_BYTES/OLED_CHUNK_BYTES;i++){++t;tick();}
+ ++t;bus.sendError=3;tick();assert(!d.ready&&d.errors==4&&d.lastError==3);
+ t+=OLED_RETRY_MS;tick();++t;bus.sendError=4;tick();
+ assert(!d.ready&&d.errors==5&&d.lastError==4&&d.attempts==5);
+ t+=OLED_RETRY_MS;tick();++t;tick();
+ for(size_t i=0;i<OLED_FRAME_BYTES/OLED_CHUNK_BYTES;i++){++t;tick();}
+ ++t;tick();assert(d.ready&&d.attempts==6&&d.errors==5);
+ t+=OLED_REFRESH_MS;tick();assert(d.ready&&d.stage==OledStage::Data);
+ for(size_t i=0;i<OLED_FRAME_BYTES/OLED_CHUNK_BYTES;i++){++t;tick();assert(d.ready);}
+ assert(d.stage==OledStage::Refresh&&bus.packets.back().control==0x40&&d.attempts==6);
+}
 int main(){
- moduleTests();packSocTests();
+ moduleTests();packSocTests();oledTests();
  {SettingsV6 old{};old.autoUpdate=1;old.clockAuto=1;old.flip=1;old.rawClient=2;old.writes=1;
   std::strcpy(old.ip,"192.168.10.7");std::strcpy(old.clients[1],"192.168.10.20");
   std::strcpy(old.token,"preserved");std::strcpy(old.updateKey,"obsolete");
