@@ -193,6 +193,21 @@ void oledTests(){
 }
 int main(){
  moduleTests();packSocTests();oledTests();
+ {SettingsV8 old;old.expectedModules=3;old.contrast=255;old.flip=1;old.autoUpdate=1;old.clockAuto=1;
+  std::strcpy(old.token,"preserved");std::strcpy(old.ip,"192.168.2.7");
+  Settings next;assert(migrateSettings(old,next)&&next.magic==SETTINGS_MAGIC&&next.displayEnabled==1&&validDisplaySetting(next));
+  assert(next.expectedModules==3&&next.contrast==255&&next.flip&&next.autoUpdate&&next.clockAuto&&!strcmp(next.token,old.token)&&!strcmp(next.ip,old.ip));
+  next.displayEnabled=0;assert(validDisplaySetting(next));next.displayEnabled=2;assert(!validDisplaySetting(next));
+  next.displayEnabled=1;next.reserved8[0]=1;assert(!validDisplaySetting(next));old.magic=0;assert(!migrateSettings(old,next));
+ }
+ {OledService d;OledFrame f;FakeOledBus b;unsigned renders=0;
+  auto render=[&](){++renders;};
+  for(uint32_t t=0;t<60000;t+=1000)d.tick(t,b,f,64,render);
+  assert(!d.ready&&d.attempts==0&&d.errors==0&&b.starts==0&&b.packets.empty()&&renders==0&&!strcmp(d.status(),"disabled"));
+  d.start(60000);b.present=false;d.tick(62000,b,f,64,render);assert(d.errors==1);
+  d.disable();const auto n=b.packets.size();for(uint32_t t=63000;t<150000;t+=1000)d.tick(t,b,f,64,render);
+  assert(b.starts==1&&b.packets.size()==n&&d.attempts==1&&d.errors==1&&!strcmp(d.status(),"disabled"));
+ }
  {SettingsV6 old{};old.autoUpdate=1;old.clockAuto=1;old.flip=1;old.rawClient=2;old.writes=1;
   std::strcpy(old.ip,"192.168.10.7");std::strcpy(old.clients[1],"192.168.10.20");
   std::strcpy(old.token,"preserved");std::strcpy(old.updateKey,"obsolete");
