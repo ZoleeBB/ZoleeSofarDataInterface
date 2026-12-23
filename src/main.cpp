@@ -19,8 +19,7 @@
 #include <time.h>
 #include "settings.h"
 #include "ota.h"
-#include <Adafruit_GFX.h>
-#include <Adafruit_SSD1306.h>
+#include "oled_gfx.h"
 #include "protocol.h"
 #include "soc.h"
 #include "clock.h"
@@ -78,9 +77,42 @@ bool clockBusy(){return clockStage!=ClockStage::Idle;}
 
 z::Soc soc;
 bool operationBusy(){return soc.busy()||clockBusy();}
-Adafruit_SSD1306 oled(128,64,&Wire,-1);
-bool displayReady=false, online=false, services=false, storageReady=false;
-uint32_t lastPoll=0,lastOLED=0,lastReconnect=0,lastBusOK=0,lastExchangeEnd=0,cacheAt=0;
+OledGfx oled;
+z::OledService oledService;
+struct OledBus {
+ bool started=false;
+ uint8_t begin(){
+  if(started){if(!Wire.end())return 254;started=false;}
+  started=Wire.begin(SDA_PIN,SCL_PIN,z::OLED_CLOCK_HZ);
+  if(!started)return 255;
+  Wire.setTimeOut(30);return 0;
+ }
+ uint8_t send(uint8_t control,const uint8_t* data,size_t count){
+  Wire.beginTransmission(Z_OLED_ADDR);
+  const bool controlOK=Wire.write(control)==1;
+  const bool dataOK=Wire.write(data,count)==count;
+  const uint8_t result=Wire.endTransmission();
+  return result?result:(!controlOK||!dataOK?1:0);
+ }
+} oledBus;
+bool online=false, services=false, storageReady=false;
+uint32_t lastPoll=0,lastReconnect=0,lastBusOK=0,lastExchangeEnd=0,cacheAt=0;
+esp_reset_reason_t resetReason=ESP_RST_UNKNOWN;
+const char* resetReasonName(){
+ switch(resetReason){
+  case ESP_RST_POWERON:return "power_on";
+  case ESP_RST_EXT:return "external";
+  case ESP_RST_SW:return "software";
+  case ESP_RST_PANIC:return "panic";
+  case ESP_RST_INT_WDT:return "interrupt_watchdog";
+  case ESP_RST_TASK_WDT:return "task_watchdog";
+  case ESP_RST_WDT:return "watchdog";
+  case ESP_RST_DEEPSLEEP:return "deep_sleep";
+  case ESP_RST_BROWNOUT:return "brownout";
+  case ESP_RST_SDIO:return "sdio";
+  default:return "unknown";
+ }
+}
 bool hasBusOK=false;
 z::Block cached{};
 z::ModuleScan moduleScan;
@@ -438,7 +470,14 @@ String state(){
  s+=",\"write_tx\":\""+writeTx+"\",\"write_rx\":\""+writeRx+"\",\"write_result\":\""+writeResult+"\",\"write_time\":"+writeTime;
  s+=",\"writes_enabled\":";s+=writeEnabled()?"true":"false";s+=",\"pending\":";s+=(soc.busy()||soc.locked())?"true":"false";
  s+=",\"locked\":";s+=soc.locked()?"true":"false";s+=",\"result\":\"";s+=soc.result;s+="\"";
- s+=",\"clock\":"+clockState()+"}";s+=",\"raw_write_client\":"+String(cfg.rawClient);s+=",\"display_flip\":"+String(cfg.flip);s+=",\"display_present\":";s+=displayReady?"true":"false";
+ s+=",\"clock\":"+clockState()+"}";s+=",\"raw_write_client\":"+String(cfg.rawClient);s+=",\"display_flip\":"+String(cfg.flip);s+=",\"display_present\":";s+=oledService.ready?"true":"false";
+ s+=",\"display_status\":\""+String(oledService.status())+"\"";
+ s+=",\"display_init_attempts\":"+String(oledService.attempts);
+ s+=",\"display_errors\":"+String(oledService.errors);
+ s+=",\"display_last_error\":"+String(oledService.lastError);
+ s+=",\"display_i2c_hz\":"+String(z::OLED_CLOCK_HZ);
+ s+=",\"reset_reason\":\""+String(resetReasonName())+"\"";
+ s+=",\"reset_reason_code\":"+String(int(resetReason));
  s+=",\"uptime\":"+String(millis()/1000);
  s+=wifiDiagnostics();s+=clockDiagnostics();
  s+=",\"gateway\":\""+WiFi.gatewayIP().toString()+"\",\"dns\":\""+WiFi.dnsIP(0).toString()+"\",\"netmask\":\""+WiFi.subnetMask().toString()+"\"";
@@ -602,9 +641,8 @@ void pollTCP(){
   }
  }
 }
-void display(){
- if(!displayReady)return;
- oled.setRotation(cfg.flip?2:0);oled.clearDisplay();oled.setTextSize(1);oled.setTextColor(SSD1306_WHITE);oled.setTextWrap(true);oled.setCursor(0,0);
+void drawDisplay(){
+ oled.setRotation(cfg.flip?2:0);oled.clearDisplay();oled.setTextSize(1);oled.setTextColor(z::OLED_WHITE);oled.setTextWrap(true);oled.setCursor(0,0);
  const uint32_t now=millis();
  const unsigned page=(now/5000)%(3+(moduleScan.expected+3)/4);
  if(!provisioning&&!configFault&&page>=3){
@@ -617,15 +655,15 @@ void display(){
   for(unsigned i=first;i<moduleScan.expected&&i<first+4;++i){
    const int y=16+(i-first)*12;
    oled.setCursor(0,y);oled.print("M");oled.print(i+1);
-   oled.drawRect(25,y,68,8,SSD1306_WHITE);
+   oled.drawRect(25,y,68,8,z::OLED_WHITE);
    oled.setCursor(97,y);
    if(moduleScan.sampleFresh(i,now)){
     const int value=moduleScan.samples[i].soc;
-    if(value)oled.fillRect(26,y+1,(66*value+99)/100,6,SSD1306_WHITE);
+    if(value)oled.fillRect(26,y+1,(66*value+99)/100,6,z::OLED_WHITE);
     oled.print(value);oled.print("%");
    }else oled.print("--");
   }
-  oled.display();return;
+  return;
  }
  oled.println("ZOLEE SOFAR");
  if(provisioning){oled.println("WiFi SETUP");oled.println(WiFi.softAPSSID());oled.println("192.168.4.1");oled.println(trying?"Connecting...":"Open setup");}
@@ -636,7 +674,9 @@ void display(){
  oled.print("Min SOC: ");if(cacheValid&&millis()-cacheAt<BATTERY_FRESH_MS&&z::validBlock(cached,Z_BATTERY_ID)){oled.print(100-cached[z::DI]);oled.println("%");}else oled.println("--");
  oled.println((soc.locked()||clockLocked)?"WRITE LOCKED":operationBusy()?"WORKING":writeEnabled()?"SOC enabled":"READ ONLY");oled.print("OK ");oled.print(successful);oled.print(" ERR ");oled.println(failed);if(moduleScan.mismatch(now)||moduleScan.incompatible(now))oled.println("! MODULSZAM HIBA");}
  else {oled.println(VERSION);oled.print("Up ");oled.print(millis()/1000);oled.println(" s");oled.println(otaResult.substring(0,42));}
- oled.display();
+}
+void serviceOLED(){
+ if(Z_OLED)oledService.tick(millis(),oledBus,oled.frame,cfg.contrast,drawDisplay);
 }
 bool connectWiFi(const Settings& c,bool keepAP){
  WiFi.persistent(false);if(!WiFi.mode(keepAP?WIFI_AP_STA:WIFI_STA))return false;WiFi.setAutoReconnect(!keepAP);
@@ -707,6 +747,7 @@ void tickUpdates(){
 }
 void setup(){
  // Do not write application debug output to the inverter UART0. ROM/bootloader output is separate.
+ resetReason=esp_reset_reason();
  esp_log_level_set("*",ESP_LOG_NONE);
  neopixelWrite(STATUS_RGB_PIN,0,0,0);
  storageReady=prefs.begin("zsofar",false);if(!storageReady)soc.lock("nvs_unavailable");
@@ -756,15 +797,13 @@ void setup(){
  }else configFault=true;
  // Apply the persisted serial profile before serving requests.
  if(!configFault)initUART();
- if(Z_OLED){Wire.begin(SDA_PIN,SCL_PIN);Wire.setTimeOut(30);Wire.beginTransmission(Z_OLED_ADDR);
-  if(Wire.endTransmission()==0){displayReady=oled.begin(SSD1306_SWITCHCAPVCC,Z_OLED_ADDR,false,false);if(displayReady)oled.ssd1306_command(SSD1306_SETCONTRAST),oled.ssd1306_command(cfg.contrast);}}
  setupHTTP();if(configured)networkConfigured=connectWiFi(cfg,false);else if(!configFault)setupPortal();
  bootId=esp_random(); // Opaque per-boot marker for browser-side restart confirmation.
- display();
+ if(Z_OLED)oledService.start(millis());
 }
 void loop(){
  if(rebootAt&&int32_t(millis()-rebootAt)>=0){ESP.restart();return;}
- if(provisioning){tickPortal();serviceLED();if(millis()-lastOLED>=1000){lastOLED=millis();display();}delay(2);return;}
+ if(provisioning){tickPortal();serviceLED();serviceOLED();delay(2);return;}
  bool connected=networkConfigured&&WiFi.status()==WL_CONNECTED&&privateIP(WiFi.localIP());
  if(connected){configuredIP=WiFi.localIP();mask=WiFi.subnetMask();connected=net::host(networkValue(configuredIP),networkValue(mask));
   allowed=allowed2=allowed3=IPAddress(0,0,0,0);allowed.fromString(cfg.clients[0]);allowed2.fromString(cfg.clients[1]);allowed3.fromString(cfg.clients[2]);}
@@ -788,7 +827,7 @@ void loop(){
   packSoc.tick(bus,idle);
   moduleScan.tick(bus,idle,writeEnabled()&&!clockLocked&&!prefs.isKey("pending"));
  }
- if(millis()-lastOLED>=1000){lastOLED=millis();display();}
+ serviceOLED();
  serviceLED();delay(2);
 }
 
