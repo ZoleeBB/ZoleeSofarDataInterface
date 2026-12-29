@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT.parent / 'm2' / 'Zolee_Sofar_Gateway_M2.3mf'
-TARGET = ROOT / 'Zolee_Sofar_Gateway_M3_Edge.3mf'
+TARGET = ROOT / 'Zolee_Sofar_Gateway_M3_Edge_legacy.3mf'
 CORE = 'http://schemas.microsoft.com/3dmanufacturing/core/2015/02'
 PROD = 'http://schemas.microsoft.com/3dmanufacturing/production/2015/06'
 ET.register_namespace('', CORE)

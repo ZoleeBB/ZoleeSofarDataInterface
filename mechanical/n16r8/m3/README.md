@@ -1,50 +1,29 @@
-# Zolee Sofar Gateway — M3 Edge
+# Zolee Sofar Gateway — M3, fóliaablakos előlap
 
-[**M3 — élére állított felső héj, Bambu Studio 3MF**](Zolee_Sofar_Gateway_M3_Edge.3mf)
+[**Aktuális Bambu Studio 3MF**](Zolee_Sofar_Gateway_M3_Edge.3mf)
 
-Alternatíva a változatlan [M2 felfelé néző előlapos projekthez](../m2/Zolee_Sofar_Gateway_M2.3mf). A [korábbi M1](../measured/README.md) is megmarad. Az M3 nem méretmódosítás: a hat háló bitazonos az M2 hálóival, beleértve a gravírozást, az OLED- és LED-ablakot, a rögzítőket, a hollandi nyakat és csavarfuratokat. A négy objektum egy tálcán maradt; a felső héj és a két átlátszó rész közös, három résztestes objektum. Az ablakok továbbra is 1,2 mm vastagok.
+A 2026-12-29-i, tulajdonos által módosított háromtálcás Bambu P1S projektből készült. A hátlap (a hozzáadott erősítő kockákkal együtt), USB nyak, hollandi, elhelyezésük és objektumbeállításaik változatlanok. A felfelé és élére állított korábbi geometriához referenciaként megmaradt az [M2](../m2/README.md) és a régi M3 generátor (más fájlnévvel).
 
-## Tájolás
+## Előlap
 
-A felső héj 90°-kal a 124 mm hosszú oldala mentén elfordul, így a tálca feletti magassága 50 mm, a helyigénye 15 × 124 mm. A függőleges külső előlap a tálca −X irányába néz. Az OLED ablak 10,95–39,05 mm, a LED ablak 26,10–32,60 mm magasan van; a LED teljes nyomtatási magassága az OLED tartományán belülre esik, tehát önmagában nem hosszabbítja meg a kétszínű rétegek szakaszát. 0,16 mm-es réteggel körülbelül 176 kétszínű réteg várható (nem pontos filamentcsere-szám, amely a szeletelőtől függ). A jobb oldali tálcaterület szabadon marad a szeletelő által elhelyezett tisztítótornynak.
+- Az előlap nyomtatáskor a külső oldalával lefelé fekszik a tárgyasztalon, a tulajdonos beállítása szerint.
+- A Zolee Sofar Gateway felirat 0,5 mm mély gravírozása külön fehér PETG résztesttel síkba van töltve. A betűk nem kiemelkedők és nem külön nyomtatandók.
+- A nyomtatott OLED lencse elmarad. A 28,1 × 15,6 mm-es látható nyílásba belülről **32 × 18,6 × 0,3 mm-es** víztiszta fóliát kell vágni. A téglalap alakú fészek 32,4 × 19,0 mm, a fedél belső síkjába 0,4 mm mély, a megmaradó külső perem vastagsága 0,8 mm.
+- A fóliát először szárazon illeszd be. A peremre használj minimális mennyiségű, a műanyaghoz megfelelő, nem párásító ragasztót vagy vékony kétoldalas optikai ragasztószalagot, a nyílásra ne kerüljön. A 0,3 mm fóliához kb. 0,1 mm ragasztóréteg hely jut; a kijelző üvegének névleges síkja a fólia belső síkjába esik. Ne kényszerítsd az üveget a fóliára; vastagabb ragasztó esetén ellenőrizd a felfekvést.
+- A kijelzőpanel 27,5 × 28 × 1,2 mm. A négy bepattintó fül függőleges szára oldalanként 1 mm-rel kifelé mozdult. A keskeny, kúpos horog névlegesen 0,2 mm-rel ér a PCB széle fölé. A támaszok 0,65 mm-rel közelebb viszik az OLED üvegét a fedélhez. A felhasználó által hozzáadott magas első erősítő kockák helyett 4 alacsony, integrált gyökerősítő készült, hogy a fül felső része hajolhasson.
+- A 6,5 mm-es, 1,2 mm vastag LED ablak geometriája és helyzete változatlan; külön átlátszó PETG anyaghelyet kapott. A ház és a fehér felirat is PETG legyen.
 
-## Nyomtatási profil — Bambu Lab P1S, 0,4 mm-es fúvóka
+## Bambu P1S nyomtatás
 
-| Tétel | M3 Edge |
-|---|---|
-| Filament 1 / 2 | Prof. Lab szürke PETG / átlátszó PETG, Generic PETG alap |
-| Rétegmagasság / első réteg | 0,16 / 0,20 mm |
-| Normál falak / kitöltés | 5 fal, 20% gyroid, 5 felső/alsó réteg |
-| Felső héj és optikai ablakok | **100% tömör**, egyenes vonalas; az objektum egészére is 100%, hogy alkatrész-felülírás elvetésekor se legyen üreges az ablak |
-| Külső / belső fal, felső héj | 20 / 25 mm/s; ablak 20 / 20 mm/s |
-| Héj / ablak tömör kitöltése | 20 / 18 mm/s |
-| Más tárgyak külső/belső fal | 45 / 60 mm/s |
-| Híd sebessége (felső héj) | 15 mm/s |
-| Stabilitás | 10 mm külső perem, 0,1 mm hézag; a többi tárgy 3 mm |
-| Fal gyorsulása / első réteg | 1000 / 500 mm/s² |
-| Támasz | Normál, 30° küszöb, csak a felső héj objektumon; nem csak a tálcáról |
-| Támasz Z-hézag / XY-hézag | 0,32 / 0,45 mm |
-| Támasz érintkező rétegek / vonaltávolság | 2 / 0,6 mm |
-| Támasz alapmintázat / anyag | 3 mm, filament 1 |
-| Fúvókahőfok | 240 °C szürke, 245 °C átlátszó; első réteg 245 °C |
-| PEI tárgyasztal | 80 °C |
-| Max. térfogatáram | 6 / 3 mm³/s |
-| Alkatrészhűtés | 25–50% / 15–30%, hidaknál magasabb; első 3 réteg kikapcsolva |
-| Vasalás | Ki; függőleges előlapot a vasalás nem tud kezelni |
-| Tisztítótorony | Be, 35 mm; ürítés a tárgyba, kitöltésbe és támaszba kikapcsolva |
-| Öblítés, szürke → átlátszó / átlátszó → szürke | 500 / 180 mm³, óvatos kiinduló érték; a tényleges színekhez igazítható |
+1. Első tálca: előlap (1: fekete, 2: fehér, 3: víztiszta PETG). A 0,4 mm-es fúvóka megmaradt, az előlap objektumspecifikus rétegmagassága 0,16 mm; a többi tálca eredeti 0,24 mm-es profilja megmaradt.
+2. Ellenőrizd az AMS szín-hozzárendeléseket és a tényleges filamentprofilt. A fehér betűknek és a nyomtatott LED-ablaknak a külső síkban kell megjelenniük; az OLED-nyílásnak üresnek kell maradnia. Tisztítótorony szükséges a színváltáshoz. A fólia nem nyomtatandó.
+3. Ellenőrizd a támaszokat és az esetleges támaszmaradványokat a fóliafészekben és a füleknél; finoman távolítsd el azokat. Elsőként csak az előlapot nyomtasd, és az OLED-et ragasztás előtt próbáld be.
+4. A fóliafészek és a kampók digitálisan ellenőrzöttek, de a nyomtatott PETG rugalmassága és az illesztés a tényleges méretpontosságtól függ. A ház vízzárása nem minősített.
 
-Az M2 0,2 mm-es fúvókája helyett a 0,4 mm-es fúvóka és a 0,16 mm-es magasság itt tudatos kompromisszum: kevesebb réteghatár/filamentcsere, szélesebben lerakott szálak és még mindig finom függőleges felület. Az ablak minőségéhez száraz filament, a szürke pigment teljes kiöblítése, és megfelelő áramlási kalibráció szükséges. A beállítások a két Prof. Lab anyaghoz induló értékek, nem fizikai kalibrációval igazolt végleges értékek. A sötét és átlátszó PETG azonos anyagcsalád legyen. A tömör felső héj valamivel több anyagot használhat; a többi alkatrészt nem kell 100%-ra tölteni.
+## Szerkeszthető forrás és digitális ellenőrzés
 
-## Szeletelés előtt és után
-
-1. A projekt megnyitásakor válaszd a P1S 0,4 mm fúvókát (a nyomtatóban is ez legyen), rendeld hozzá a két PETG tekercset az AMS helyeihez. Ne válassz PLA profilt.
-2. A Tárgyak nézetben ellenőrizd a felső héj 100%-os kitöltését, 10 mm-es peremét, lassú falait és támaszait; ha a Studio valamelyik felülírást nem importálja, add meg a táblázat szerint. Ne használd az automatikus tájolást.
-3. Az öblítési párbeszédablakban ellenőrizd az irányonkénti értékeket, illetve a tisztítótorony helyét. A szürke → átlátszó értéket csak színtiszta eredmény esetén csökkentsd. A két anyag legyen megfelelően szárított.
-4. A szeletelési előnézetben nézd meg, hogy mindkét ablak végig tömör, függőleges, az átlátszó részek a 2. filamentet használják, és a támasz a belső vízszintes túlnyúlásokhoz kerül, nem takarja végig a függőleges optikai felületet. A felső hosszú oldalfal, a csavarvezetők és a vízszintesen fekvő LED-fénycső belső túlnyúlásai továbbra is igényelhetnek támaszt; hozzáférésük a nyitott oldal felől lehetséges. Ne indítsd el a nyomtatást, ha a támasz vagy tisztítótorony ütközik. A slicer által megadott időt és anyagigényt hasonlítsd az M2-höz.
-
-A függőleges ablakon kevesebb támasznyomra számítunk, de az FDM rétegvonalak megmaradnak, ezért a víztiszta átlátszóság nem garantált. A ház kültéri vízzárása nem minősített.
-
-## Digitális ellenőrzés és reprodukció
-
-`python make_3mf.py` — a testvérkönyvtárban lévő eredeti M2 3MF-ből, csak Python standard könyvtárral készít M3-at. Ellenőrzi a ZIP/XML-t, a hat mesh és a lokális komponens-transzformációk azonosságát, a valódi merev (det=+1) elforgatást, a többi három tárgy helyzetét, a tálca/perem befoglaló dobozainak ütközésmentességét, az 1,2 mm-es függőleges ablakokat és a két darab 100%-os optikai felülírást. Az eredeti M2 fájlt nem írja felül. A tényleges Bambu Studio-szeletelés és fizikai próba még szükséges; ezen a környezeten nincs Bambu Studio CLI.
+- [enclosure_foil.scad](enclosure_foil.scad): az előlap paraméteres geometriája.
+- [update_foil_3mf.py](update_foil_3mf.py): a módosított 3MF-ből regenerálja az előlapot és a szövegbetétet (OpenSCAD, Python, NumPy, Pillow, lxml); a többi három objektum hálóját és a build-transzformációkat változatlanul hagyja.
+- Használat: `python update_foil_3mf.py Zolee_Sofar_Gateway_M3_Edge.3mf uj.3mf`.
+- Ellenőrzés: zárt, következetesen orientált háromszöghálók, 50 × 124 × 15 mm-es előlap, 0,5 mm-es betűbetét, 3 tálca, eredeti hátlap/USB/hollandi hálók és pozíciók. A fólia és az OLED névleges méretű befoglaló teste nem ütközik a héjjal.
+- Bambu Studio szeletelés és valódi nyomtatási próba nincs igazolva.

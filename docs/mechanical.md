@@ -9,4 +9,4 @@ A [korábbi prototípus](../mechanical/n16r8/README.md) megmarad, CAD/3MF fájlj
 ## Egybeépített előlapos M2 és M3 Edge
 
 - [M2 – felfelé néző előlap, 0,2 mm fúvóka](../mechanical/n16r8/m2/README.md) ([3MF](../mechanical/n16r8/m2/Zolee_Sofar_Gateway_M2.3mf), [CAD ZIP](../mechanical/n16r8/m2/Zolee_Sofar_Gateway_M2_CAD.zip)).
-- [M3 Edge – élére állított előlap, 0,4 mm fúvóka](../mechanical/n16r8/m3/README.md) ([3MF](../mechanical/n16r8/m3/Zolee_Sofar_Gateway_M3_Edge.3mf)). Ugyanaz a hat háló és beépítési méret, az ablakok 100% kitöltésűek, a LED és OLED ablak függőlegesen áll. A két verzió alternatíva; az M1 és M2 nem módosult. Szeletelési és fizikai próba szükséges.
+- [M3 – fóliaablakos, fehér feliratos előlap, 0,4 mm fúvóka](../mechanical/n16r8/m3/README.md) ([3MF](../mechanical/n16r8/m3/Zolee_Sofar_Gateway_M3_Edge.3mf)). A tulajdonos háromtálcás, tárgyasztalra fektetett előlapos projektje alapján: 32 × 18,6 × 0,3 mm-es fólia, új OLED tartófülek, fehér síkba töltött felirat; a LED-ablak, hátlap, nyak és hollandi megmaradt. Az M1 és M2 nem módosult. Szeletelési és fizikai próba szükséges.
