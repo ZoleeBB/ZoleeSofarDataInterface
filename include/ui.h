@@ -95,6 +95,11 @@ function resetReasonText(reason){
 function oledStateText(s){
  return ({ready:'Működik',starting:'Inicializálás',retry:'Nem elérhető – újrapróbálkozás',disabled:'Kikapcsolva'})[s.display_status]||(s.display_present?'Csatlakoztatva':'Nincs érzékelve');
 }
+function oledErrorLabel(s){
+ const code=s.display_last_error;
+ if(code==null)return '–';
+ return String(code)+' – '+(s.display_last_error_text||(code===0?'Nincs hiba':'Nincs elérhető magyarázat'));
+}
 function showState(s){
  lastState=s;showModules(s.modules);
  $('version').textContent='v'+s.version;
@@ -110,7 +115,7 @@ function showState(s){
  $('oledState').textContent=oledStateText(s);
  $('resetReason').textContent=resetReasonText(s.reset_reason);
  $('oledErrors').textContent=(s.display_init_attempts??'–')+' / '+(s.display_errors??'–');
- $('oledLastError').textContent=s.display_last_error==null?'–':s.display_last_error===0?'Nincs':String(s.display_last_error);
+ $('oledLastError').textContent=oledErrorLabel(s);
  $('operationResult').textContent=resultText(s.result);$('clockStatus').textContent=resultText(s.clock?.result);
  const busy=restartBusy||operationInProgress||(s.pending&&!s.locked)||(s.clock?.pending&&!s.clock?.locked);
  $('socBtn').disabled=busy||!s.writes_enabled||!s.fresh;$('reviewBtn').disabled=busy||!s.locked;$('clockBtn').disabled=busy||!s.clock?.can_sync;$('clockReview').disabled=busy||!s.clock?.locked;

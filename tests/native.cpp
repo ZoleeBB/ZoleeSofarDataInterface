@@ -146,6 +146,15 @@ struct FakeOledBus {
  }
 };
 void oledTests(){
+ assert(!strcmp(oledErrorText(0),"Nincs hiba"));
+ assert(!strcmp(oledErrorText(1),"Túl hosszú adatcsomag (I2C puffer)"));
+ assert(!strcmp(oledErrorText(2),"A kijelző nem válaszol a címzésre (NACK)"));
+ assert(!strcmp(oledErrorText(3),"A kijelző nem nyugtázza az adatot (NACK)"));
+ assert(!strcmp(oledErrorText(4),"Egyéb I2C kommunikációs hiba"));
+ assert(!strcmp(oledErrorText(5),"I2C kommunikációs időtúllépés"));
+ assert(!strcmp(oledErrorText(254),"Az I2C busz lezárása sikertelen"));
+ assert(!strcmp(oledErrorText(255),"Az I2C busz inicializálása sikertelen"));
+ assert(!strcmp(oledErrorText(99),"Ismeretlen I2C hibakód"));
  OledFrame f;
  f.pixel(0,0,0,1);f.pixel(0,7,0,1);f.pixel(127,63,0,1);
  assert(f.bytes[0]==0x81&&f.bytes[1023]==0x80);

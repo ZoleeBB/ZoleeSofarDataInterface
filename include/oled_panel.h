@@ -9,6 +9,22 @@ constexpr uint32_t OLED_START_MS=2000, OLED_RETRY_MS=5000, OLED_REFRESH_MS=1000;
 constexpr size_t OLED_FRAME_BYTES=128*64/8, OLED_CHUNK_BYTES=32;
 constexpr uint8_t OLED_WHITE=1;
 
+// Wire endTransmission codes and the two local bus lifecycle errors.
+// Keep the numeric code separate for existing API clients.
+inline const char* oledErrorText(uint8_t code){
+ switch(code){
+  case 0:return "Nincs hiba";
+  case 1:return "Túl hosszú adatcsomag (I2C puffer)";
+  case 2:return "A kijelző nem válaszol a címzésre (NACK)";
+  case 3:return "A kijelző nem nyugtázza az adatot (NACK)";
+  case 4:return "Egyéb I2C kommunikációs hiba";
+  case 5:return "I2C kommunikációs időtúllépés";
+  case 254:return "Az I2C busz lezárása sikertelen";
+  case 255:return "Az I2C busz inicializálása sikertelen";
+  default:return "Ismeretlen I2C hibakód";
+ }
+}
+
 // SSD1306 horizontal addressing: one byte contains eight vertical pixels.
 struct OledFrame {
  uint8_t bytes[OLED_FRAME_BYTES]{};

@@ -476,6 +476,7 @@ String state(){
  s+=",\"display_init_attempts\":"+String(oledService.attempts);
  s+=",\"display_errors\":"+String(oledService.errors);
  s+=",\"display_last_error\":"+String(oledService.lastError);
+ s+=",\"display_last_error_text\":\"";s+=z::oledErrorText(oledService.lastError);s+="\"";
  s+=",\"display_i2c_hz\":"+String(z::OLED_CLOCK_HZ);
  s+=",\"reset_reason\":\""+String(resetReasonName())+"\"";
  s+=",\"reset_reason_code\":"+String(int(resetReason));

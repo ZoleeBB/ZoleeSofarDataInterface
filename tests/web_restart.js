@@ -38,6 +38,12 @@ function app(){
  assert(html.includes('name="displayEnabled" type="checkbox"'));
  assert(src.includes("form.set('displayEnabled',e.target.elements.displayEnabled.checked?'1':'0')"));
  assert.equal(a.run("oledStateText({display_status:'disabled',display_present:false})"),'Kikapcsolva');
+ assert.equal(a.run("oledErrorLabel({})"),'–');
+ assert.equal(a.run("oledErrorLabel({display_last_error:0,display_last_error_text:'Nincs hiba'})"),'0 – Nincs hiba');
+ assert.equal(a.run("oledErrorLabel({display_last_error:5,display_last_error_text:'I2C kommunikációs időtúllépés'})"),'5 – I2C kommunikációs időtúllépés');
+ assert.equal(a.run("oledErrorLabel({display_last_error:99,display_last_error_text:'Ismeretlen I2C hibakód'})"),'99 – Ismeretlen I2C hibakód');
+ assert.equal(a.run("oledErrorLabel({display_last_error:2})"),'2 – Nincs elérhető magyarázat');
+ assert(src.includes("$('oledLastError').textContent=oledErrorLabel(s)"));
  assert.match(a.run("resetReasonText('brownout')"),/tápfeszültség/);
  assert.equal(a.run("resetReasonText('software')"),'Szoftveres újraindítás');
  assert.match(a.run("oledStateText({display_status:'retry',display_present:false})"),/újrapróbálkozás/);
