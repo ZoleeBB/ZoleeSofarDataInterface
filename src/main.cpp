@@ -20,6 +20,7 @@
 #include "settings.h"
 #include "ota.h"
 #include "oled_gfx.h"
+#include "oled_pages.h"
 #include "protocol.h"
 #include "soc.h"
 #include "clock.h"
@@ -79,6 +80,7 @@ z::Soc soc;
 bool operationBusy(){return soc.busy()||clockBusy();}
 OledGfx oled;
 z::OledService oledService;
+z::OledPageCycle oledCycle;
 struct OledBus {
  bool started=false;
  uint8_t begin(){
@@ -472,6 +474,7 @@ String state(){
  s+=",\"locked\":";s+=soc.locked()?"true":"false";s+=",\"result\":\"";s+=soc.result;s+="\"";
  s+=",\"clock\":"+clockState()+"}";s+=",\"raw_write_client\":"+String(cfg.rawClient);s+=",\"display_flip\":"+String(cfg.flip);s+=",\"display_present\":";s+=oledService.ready?"true":"false";
  s+=",\"display_enabled\":";s+=(Z_OLED&&cfg.displayEnabled)?"true":"false";
+ s+=",\"display_page_seconds\":"+String(unsigned(cfg.displayPageSeconds));
  s+=",\"display_status\":\""+String(oledService.status())+"\"";
  s+=",\"display_init_attempts\":"+String(oledService.attempts);
  s+=",\"display_errors\":"+String(oledService.errors);
@@ -550,7 +553,7 @@ void setupHTTP(){
  web.on("/api/clock/sync",HTTP_POST,[]{if(!auth())return;if(!confirmed()||!requestClock(true)){json(409,clockState()+"}");return;}json(202,clockState()+"}");});
  web.on("/api/clock/review",HTTP_POST,[]{if(!auth())return;if(!confirmed()||!requestClock(true,true)){json(409,clockState()+"}");return;}json(202,clockState()+"}");});
  web.on("/api/settings",HTTP_GET,[]{if(!auth())return;
- String s="{\"ip\":\""+String(cfg.ip)+"\",\"gateway\":\""+cfg.gateway+"\",\"dns\":\""+cfg.dns+"\",\"netmask\":\""+cfg.netmask+"\",\"client1\":\""+cfg.clients[0]+"\",\"client2\":\""+cfg.clients[1]+"\",\"client3\":\""+cfg.clients[2]+"\",\"ntp\":\""+cfg.ntp+"\",\"auto\":"+String(cfg.autoUpdate)+",\"flip\":"+String(cfg.flip)+",\"clockAuto\":"+String(cfg.clockAuto)+",\"rawClient\":"+String(cfg.rawClient)+",\"writes\":"+String(cfg.writes)+",\"brightness\":"+String(cfg.contrast)+",\"expectedModules\":"+String(unsigned(cfg.expectedModules))+",\"displayEnabled\":"+String(unsigned(cfg.displayEnabled))+"}";
+ String s="{\"ip\":\""+String(cfg.ip)+"\",\"gateway\":\""+cfg.gateway+"\",\"dns\":\""+cfg.dns+"\",\"netmask\":\""+cfg.netmask+"\",\"client1\":\""+cfg.clients[0]+"\",\"client2\":\""+cfg.clients[1]+"\",\"client3\":\""+cfg.clients[2]+"\",\"ntp\":\""+cfg.ntp+"\",\"auto\":"+String(cfg.autoUpdate)+",\"flip\":"+String(cfg.flip)+",\"clockAuto\":"+String(cfg.clockAuto)+",\"rawClient\":"+String(cfg.rawClient)+",\"writes\":"+String(cfg.writes)+",\"brightness\":"+String(cfg.contrast)+",\"expectedModules\":"+String(unsigned(cfg.expectedModules))+",\"displayEnabled\":"+String(unsigned(cfg.displayEnabled))+",\"displayPageSeconds\":"+String(unsigned(cfg.displayPageSeconds))+"}";
  json(200,s);});
  web.on("/api/settings",HTTP_POST,[]{if(!auth())return;if(!safeOTA()){json(409,"{\"error\":\"Foglalt vagy zarolt\"}");return;}
   Settings c=cfg;uint32_t contrast,raw;
@@ -569,6 +572,11 @@ void setupHTTP(){
    const String enabled=web.arg("displayEnabled");
    if(enabled!="0"&&enabled!="1"){json(400,"{\"error\":\"Hibas OLED beallitas\"}");return;}
    c.displayEnabled=enabled=="1";
+  }
+  if(web.hasArg("displayPageSeconds")){
+   uint32_t seconds=0;
+   if(!number(web.arg("displayPageSeconds"),seconds)||!z::validPageSeconds(seconds)){json(400,"{\"error\":\"Hibas OLED oldalvaltas (3-60 mp)\"}");return;}
+   c.displayPageSeconds=uint8_t(seconds);
   }
   c.contrast=contrast;c.autoUpdate=web.arg("auto")=="1";c.uart=1;c.flip=web.arg("flip")=="1";c.clockAuto=web.arg("clockAuto")=="1";c.writes=web.arg("writes")=="1";
   if(c.autoUpdate&&(!*c.ntp||(*c.ip&&(!*c.gateway||!*c.dns)))){json(400,"{\"error\":\"GitHub OTA: NTP, atjaro es DNS szukseges\"}");return;}
@@ -655,38 +663,30 @@ void pollTCP(){
  }
 }
 void drawDisplay(){
- oled.setRotation(cfg.flip?2:0);oled.clearDisplay();oled.setTextSize(1);oled.setTextColor(z::OLED_WHITE);oled.setTextWrap(true);oled.setCursor(0,0);
+ oled.setRotation(cfg.flip?2:0);oled.clearDisplay();
+ if(provisioning){oledCycle.reset();const String ssid=WiFi.softAPSSID();z::renderOledSetup(oled,ssid.c_str(),trying);return;}
+ if(configFault){oledCycle.reset();z::renderOledConfigFault(oled);return;}
  const uint32_t now=millis();
- const unsigned page=(now/5000)%(3+(moduleScan.expected+3)/4);
- if(!provisioning&&!configFault&&page>=3){
-  oled.setTextWrap(false);oled.print("AKKU ");if(moduleScan.countsFresh(now))oled.print(moduleScan.active);else oled.print("--");
-  oled.print("/");oled.print(moduleScan.expected);oled.print(" TOT ");
-  if(moduleScan.countsFresh(now))oled.println(moduleScan.total);else oled.println("--");
-  if(moduleScan.mismatch(now)||moduleScan.incompatible(now))oled.println("! MODULSZAM HIBA");
-  else oled.println(moduleScan.scanning()?"Olvasas...":"Modul SOC");
-  const unsigned first=(page-3)*4;
-  for(unsigned i=first;i<moduleScan.expected&&i<first+4;++i){
-   const int y=16+(i-first)*12;
-   oled.setCursor(0,y);oled.print("M");oled.print(i+1);
-   oled.drawRect(25,y,68,8,z::OLED_WHITE);
-   oled.setCursor(97,y);
-   if(moduleScan.sampleFresh(i,now)){
-    const int value=moduleScan.samples[i].soc;
-    if(value)oled.fillRect(26,y+1,(66*value+99)/100,6,z::OLED_WHITE);
-    oled.print(value);oled.print("%");
-   }else oled.print("--");
-  }
-  return;
- }
- oled.println("ZOLEE SOFAR");
- if(provisioning){oled.println("WiFi SETUP");oled.println(WiFi.softAPSSID());oled.println("192.168.4.1");oled.println(trying?"Connecting...":"Open setup");}
- else if(configFault){oled.println("CONFIG ERROR");oled.println("USB service");}
- else if(page==0){oled.println("WiFi");oled.println(cfg.ssid);oled.println(online?WiFi.localIP().toString():String("Offline"));if(online){oled.print("RSSI ");oled.println(WiFi.RSSI());}oled.println(online?"Modbus TCP 13031":"Reconnecting");}
- else if(page==1){oled.print("CH343: ");oled.println(!uartReady?"UART ERR":hasBusOK&&millis()-lastBusOK<LINK_FRESH_MS?"OK":"NO DATA");
- oled.print(cfg.serial.baud);oled.print(" ");oled.println(stopLabel(cfg.serial.stop));
- oled.print("Min SOC: ");if(cacheValid&&millis()-cacheAt<BATTERY_FRESH_MS&&z::validBlock(cached,Z_BATTERY_ID)){oled.print(100-cached[z::DI]);oled.println("%");}else oled.println("--");
- oled.println((soc.locked()||clockLocked)?"WRITE LOCKED":operationBusy()?"WORKING":writeEnabled()?"SOC enabled":"READ ONLY");oled.print("OK ");oled.print(successful);oled.print(" ERR ");oled.println(failed);if(moduleScan.mismatch(now)||moduleScan.incompatible(now))oled.println("! MODULSZAM HIBA");}
- else {oled.println(VERSION);oled.print("Up ");oled.print(millis()/1000);oled.println(" s");oled.println(otaResult.substring(0,42));}
+ z::OledSnapshot d;
+ d.pack=packSoc.fresh(now)?int(packSoc.sample.soc):-1;
+ d.minimum=cacheValid&&uint32_t(now-cacheAt)<BATTERY_FRESH_MS&&z::validBlock(cached,Z_BATTERY_ID)?100-int(cached[z::DI]):-1;
+ d.expected=moduleScan.expected;d.active=moduleScan.active;d.total=moduleScan.total;
+ d.countsFresh=moduleScan.countsFresh(now);d.countFault=moduleScan.mismatch(now)||moduleScan.incompatible(now);
+ d.scanning=moduleScan.scanning();d.moduleBlocked=moduleScan.blocked;
+ d.uart=uartReady;d.link=hasBusOK&&uint32_t(now-lastBusOK)<LINK_FRESH_MS;
+ d.write=(soc.locked()||clockLocked)?z::OledWrite::Locked:operationBusy()?z::OledWrite::Busy:writeEnabled()?z::OledWrite::Enabled:z::OledWrite::ReadOnly;
+ d.wifi=online;d.rssi=online?WiFi.RSSI():0;
+ const String ip=online?WiFi.localIP().toString():String("");
+ d.ip=ip.c_str();d.version=VERSION;d.uptime=now/1000;
+ if(otaDownloading||updateRequested||otaResult=="Ellenorzes sorban")d.update=z::OledUpdate::Checking;
+ else if(otaResult=="Nincs ujabb verzio")d.update=z::OledUpdate::Current;
+ else if(otaResult=="Fajl telepitve"||otaResult=="Frissites telepitve, ujraindulas")d.update=z::OledUpdate::Installed;
+ else if(otaResult!="Nincs frissites")d.update=z::OledUpdate::Error;
+ const uint8_t count=z::oledPageCount(d.expected,d.countFault);
+ const uint8_t index=oledCycle.tick(now,count,cfg.displayPageSeconds);
+ const auto page=z::oledPageAt(index,d.expected,d.countFault);
+ if(page.kind==z::OledPageKind::Module&&moduleScan.sampleFresh(page.module,now))d.moduleSoc=moduleScan.samples[page.module].soc;
+ z::renderOledPage(oled,page,index,count,d);
 }
 void serviceOLED(){
  if(Z_OLED&&cfg.displayEnabled)oledService.tick(millis(),oledBus,oled.frame,cfg.contrast,drawDisplay);
@@ -782,6 +782,11 @@ void setup(){
    const size_t len=settingsStore.getBytesLength("config");
    bool loaded=false;
    if(len==sizeof cfg)loaded=settingsStore.getBytes("config",&cfg,sizeof cfg)==sizeof cfg;
+   else if(len==sizeof(SettingsV9)){
+    SettingsV9 old{};
+    loaded=settingsStore.getBytes("config",&old,sizeof old)==sizeof old&&
+     migrateSettings(old,cfg)&&saveSettings(settingsStore,cfg);
+   }
    else if(len==sizeof(SettingsV8)){
     SettingsV8 old{};
     loaded=settingsStore.getBytes("config",&old,sizeof old)==sizeof old&&

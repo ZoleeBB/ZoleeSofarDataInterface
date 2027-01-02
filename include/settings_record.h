@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <type_traits>
 #include "modules.h"
+#include "oled_page_policy.h"
 
 // The old NVS blob layout (v2 through v4). Do not alter these fields.
 struct SettingsV4 {
@@ -14,7 +15,8 @@ constexpr uint32_t SETTINGS_V5_MAGIC=0x5a444935;
 constexpr uint32_t SETTINGS_V6_MAGIC=0x5a444936;
 constexpr uint32_t SETTINGS_V7_MAGIC=0x5a444937;
 constexpr uint32_t SETTINGS_V8_MAGIC=0x5a444938;
-constexpr uint32_t SETTINGS_MAGIC=0x5a444939;
+constexpr uint32_t SETTINGS_V9_MAGIC=0x5a444939;
+constexpr uint32_t SETTINGS_MAGIC=0x5a44493a;
 constexpr bool supportedBaud(uint32_t baud){
  return baud==4800||baud==9600||baud==19200||baud==38400||baud==57600||baud==115200;
 }
@@ -47,20 +49,29 @@ struct SettingsV8:SettingsV7 {
  uint8_t expectedModules=0,reserved7[3]{};
  SettingsV8(){magic=SETTINGS_V8_MAGIC;}
 };
-struct Settings:SettingsV8 {
+struct SettingsV9:SettingsV8 {
  uint8_t displayEnabled=1,reserved8[3]{};
+ SettingsV9(){magic=SETTINGS_V9_MAGIC;}
+};
+struct Settings:SettingsV9 {
+ uint8_t displayPageSeconds=z::OLED_PAGE_DEFAULT,reserved9[3]{};
  Settings(){magic=SETTINGS_MAGIC;}
 };
 inline bool validDisplaySetting(const Settings& c){
- return c.displayEnabled<=1&&!c.reserved8[0]&&!c.reserved8[1]&&!c.reserved8[2];
+ return c.displayEnabled<=1&&!c.reserved8[0]&&!c.reserved8[1]&&!c.reserved8[2]&&z::validPageSeconds(c.displayPageSeconds)&&!c.reserved9[0]&&!c.reserved9[1]&&!c.reserved9[2];
 }
 static_assert(std::is_trivially_copyable<Settings>::value,"NVS record must be trivially copyable");
-static_assert(sizeof(SettingsV4)==336&&sizeof(SettingsV5)==344&&sizeof(SettingsV6)==348&&sizeof(SettingsV7)==396&&sizeof(SettingsV8)==400&&sizeof(Settings)==404,"NVS ABI");
+static_assert(sizeof(SettingsV4)==336&&sizeof(SettingsV5)==344&&sizeof(SettingsV6)==348&&sizeof(SettingsV7)==396&&sizeof(SettingsV8)==400&&sizeof(SettingsV9)==404&&sizeof(Settings)==408,"NVS ABI");
 inline void retireLocalUpdate(Settings& next){
  next.autoUpdate=0;
  for(auto& c:next.updateHost)c=0;
  for(auto& c:next.updateKey)c=0;
  next.updatePort=8080;
+}
+inline bool migrateSettings(const SettingsV9& old,Settings& out){
+ if(old.magic!=SETTINGS_V9_MAGIC||!validProfile(old.serial)||old.displayEnabled>1||old.reserved8[0]||old.reserved8[1]||old.reserved8[2])return false;
+ Settings next{};static_cast<SettingsV9&>(next)=old;next.magic=SETTINGS_MAGIC;
+ out=next;return true;
 }
 inline bool migrateSettings(const SettingsV8& old,Settings& out){
  if(old.magic!=SETTINGS_V8_MAGIC||!validProfile(old.serial))return false;

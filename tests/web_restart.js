@@ -35,6 +35,8 @@ function app(){
 (async()=>{
  let a=app(),checks=0;
  assert(html.includes('id="resetReason"')&&html.includes('id="oledErrors"')&&html.includes('id="oledLastError"'));
+ assert(html.includes('name="displayPageSeconds" type="number" min="3" max="60" step="1" value="10" required'));
+ assert(src.includes("new FormData(e.target)"));
  assert(html.includes('name="displayEnabled" type="checkbox"'));
  assert(src.includes("form.set('displayEnabled',e.target.elements.displayEnabled.checked?'1':'0')"));
  assert.equal(a.run("oledStateText({display_status:'disabled',display_present:false})"),'Kikapcsolva');

@@ -6,6 +6,7 @@
 #include "network_policy.h"
 #include "modules.h"
 #include "oled_panel.h"
+#include "oled_pages.h"
 #include <vector>
 #include "ota_policy.h"
 #include <cstring>
@@ -200,8 +201,79 @@ void oledTests(){
  for(size_t i=0;i<OLED_FRAME_BYTES/OLED_CHUNK_BYTES;i++){++t;tick();assert(d.ready);}
  assert(d.stage==OledStage::Refresh&&bus.packets.back().control==0x40&&d.attempts==6);
 }
+// Host-side GFX substitute: assert all drawing calls stay on the 128x64
+// panel, including 100%, 16 modules, maximum IPv4 and warning labels.
+struct TestOledGfx {
+ unsigned chars=0,accentPixels=0;
+ void box(int x,int y,int w,int h){assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=128&&y+h<=64);}
+ void fillRect(int x,int y,int w,int h,uint16_t){box(x,y,w,h);++accentPixels;}
+ void drawRect(int x,int y,int w,int h,uint16_t){box(x,y,w,h);}
+ void drawFastHLine(int x,int y,int w,uint16_t){box(x,y,w,1);}
+ void drawFastVLine(int x,int y,int h,uint16_t){box(x,y,1,h);}
+ void drawChar(int x,int y,uint8_t c,uint16_t,uint16_t,uint8_t sx,uint8_t sy){
+  assert(c!='?');box(x,y,6*sx,8*sy);++chars;
+ }
+ void drawLine(int x,int y,int xx,int yy,uint16_t){box(x,y,1,1);box(xx,yy,1,1);}
+ void drawTriangle(int x,int y,int xx,int yy,int xxx,int yyy,uint16_t){
+  box(x,y,1,1);box(xx,yy,1,1);box(xxx,yyy,1,1);
+ }
+ void drawCircle(int x,int y,int r,uint16_t){box(x-r,y-r,2*r+1,2*r+1);}
+};
+void oledPageTests(){
+ assert(oledPageCount(0,false)==5&&oledPageCount(3,false)==9&&oledPageCount(16,false)==22);
+ assert(oledPageCount(3,true)==6&&oledPageCount(255,false)==5);
+ assert(oledPageAt(0,3,false).kind==OledPageKind::Pack);
+ assert(oledPageAt(1,3,false).kind==OledPageKind::Minimum);
+ assert(oledPageAt(2,3,false).kind==OledPageKind::Module&&oledPageAt(4,3,false).module==2);
+ assert(oledPageAt(5,3,false).kind==OledPageKind::ModuleCount);
+ assert(oledPageAt(2,3,true).kind==OledPageKind::ModuleCount);
+ assert(oledPageAt(3,3,true).kind==OledPageKind::Inverter);
+ assert(oledPageAt(4,0,false).kind==OledPageKind::System);
+ OledPageCycle cycle;const uint32_t t=0xfffff000u;
+ assert(cycle.tick(t,9,10)==0&&cycle.tick(t+9999,9,10)==0&&cycle.tick(t+10000,9,10)==1);
+ assert(cycle.tick(t+90000,9,10)==2); // Never skip pages after a delay.
+ assert(cycle.tick(t+90001,6,10)==0&&cycle.tick(t+90002,6,3)==0);
+ for(unsigned i=1;i<=6;++i)assert(cycle.tick(t+90002+i*3000,6,3)==i%6);
+ cycle.reset();assert(cycle.tick(0,5,0)==0&&cycle.seconds==OLED_PAGE_DEFAULT);
+ assert(!validPageSeconds(2)&&validPageSeconds(3)&&validPageSeconds(60)&&!validPageSeconds(61));
+ assert(oledTextLength("AKKU PACK TÖLTÖTTSÉG")==20);
+ assert(oledTextLength("ÜZEMIDŐ")==7);
+ for(uint16_t c:{0xc1,0xc9,0xcd,0xd3,0xd6,0x150,0xda,0xdc,0x170})assert(hungarianGlyph(c));
+ TestOledGfx gfx;oledText(gfx,0,0,"ÁÉÍÓÖŐÚÜŰ");
+ assert(gfx.chars==0&&gfx.accentPixels>0);
+ OledSnapshot d;d.expected=16;d.active=16;d.total=16;d.countsFresh=true;
+ d.wifi=d.uart=d.link=true;d.ip="192.168.255.255";d.rssi=-105;d.version="1.0.9";
+ d.write=OledWrite::Enabled;d.update=OledUpdate::Current;d.uptime=UINT32_MAX/1000;
+ for(int val:{0,1,48,99,100}){
+  d.pack=d.minimum=d.moduleSoc=val;
+  const auto n=oledPageCount(d.expected,false);
+  for(uint8_t i=0;i<n;++i)renderOledPage(gfx,oledPageAt(i,d.expected,false),i,n,d);
+ }
+ d.pack=d.minimum=d.moduleSoc=-1;d.wifi=d.uart=d.link=false;d.countsFresh=false;
+ d.update=OledUpdate::Error;d.scanning=true;
+ for(uint8_t i=0;i<22;++i)renderOledPage(gfx,oledPageAt(i,16,false),i,22,d);
+ d.countFault=d.countsFresh=true;d.active=65535;d.total=65535;d.uart=d.link=true;d.write=OledWrite::Locked;
+ for(uint8_t i=0;i<6;++i)renderOledPage(gfx,oledPageAt(i,16,true),i,6,d);
+ d.countFault=false;d.moduleBlocked=true;renderOledPage(gfx,{OledPageKind::Module,15},17,22,d);
+ d.moduleBlocked=false;d.scanning=false;renderOledPage(gfx,{OledPageKind::Module,15},17,22,d);
+ d.link=false;renderOledPage(gfx,{OledPageKind::Inverter},3,5,d);
+ d.link=true;d.write=OledWrite::Busy;renderOledPage(gfx,{OledPageKind::Inverter},3,5,d);
+ d.write=OledWrite::ReadOnly;renderOledPage(gfx,{OledPageKind::Inverter},3,5,d);
+ renderOledSetup(gfx,"Zolee-Sofar-Setup",false);renderOledSetup(gfx,"Zolee-Sofar-Setup",true);
+ renderOledConfigFault(gfx);
+ assert(gfx.chars>0);
+}
 int main(){
- moduleTests();packSocTests();oledTests();
+ moduleTests();packSocTests();oledTests();oledPageTests();
+ {SettingsV9 old;old.displayEnabled=0;old.flip=1;old.contrast=173;old.expectedModules=3;old.writes=1;
+  std::strcpy(old.token,"preserved");std::strcpy(old.clients[0],"192.168.2.20");
+  Settings next;assert(migrateSettings(old,next)&&next.magic==SETTINGS_MAGIC&&next.displayPageSeconds==10&&validDisplaySetting(next));
+  assert(!next.displayEnabled&&next.flip&&next.contrast==173&&next.expectedModules==3&&next.writes&&!strcmp(next.token,old.token)&&!strcmp(next.clients[0],old.clients[0]));
+  next.displayPageSeconds=3;assert(validDisplaySetting(next));next.displayPageSeconds=60;assert(validDisplaySetting(next));
+  next.displayPageSeconds=2;assert(!validDisplaySetting(next));next.displayPageSeconds=61;assert(!validDisplaySetting(next));
+  next.displayPageSeconds=10;next.reserved9[2]=1;assert(!validDisplaySetting(next));
+  old.magic=0;assert(!migrateSettings(old,next));
+ }
  {SettingsV8 old;old.expectedModules=3;old.contrast=255;old.flip=1;old.autoUpdate=1;old.clockAuto=1;
   std::strcpy(old.token,"preserved");std::strcpy(old.ip,"192.168.2.7");
   Settings next;assert(migrateSettings(old,next)&&next.magic==SETTINGS_MAGIC&&next.displayEnabled==1&&validDisplaySetting(next));
